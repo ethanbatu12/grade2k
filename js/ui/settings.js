@@ -54,7 +54,7 @@ export function renderSettings(app) {
 
   const save = () => saveSettings(s);
   const drawKb = () => {
-    $('#kb', app).innerHTML = Object.keys(DEFAULT_KEYBINDS).map(a => `
+    $('#kb', app).innerHTML = Object.keys(DEFAULT_KEYBINDS).filter(a => KEYBIND_LABELS[a]).map(a => `
       <div class="kb-row"><span>${esc(KEYBIND_LABELS[a])}</span>
       <button class="btn small key ${listening === a ? 'listening' : ''}" data-a="${a}">${listening === a ? 'Press a key…' : esc(keyLabel(s.keybinds[a]))}</button></div>`).join('');
   };

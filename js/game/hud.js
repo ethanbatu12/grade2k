@@ -8,7 +8,6 @@ function controlsRows(k) {
   const r = (label, keys) => `<div class="r"><span>${label}</span><span>${keys}</span></div>`;
   return [
     r('Move', `${k('forward')} ${k('left')} ${k('back')} ${k('right')}`),
-    r('Sprint', k('sprint')),
     r('Shoot — hold, release in the green', k('shoot')),
     r('Drive at the rim + Shoot = layup / dunk', ''),
     r('Layup / Dunk only', k('finish')),

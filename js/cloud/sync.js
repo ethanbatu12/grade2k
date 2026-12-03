@@ -20,8 +20,9 @@ const statusListeners = new Set();
 export const getSyncStatus = () => status;
 export const getSyncUser = () => user;
 let admin = false;
-/** Signed in and not the admin -> ratings can't be changed in the creator (the server enforces it too). */
-export const ratingsLocked = () => !!user && !admin;
+/** Only the admin account (ethanbatu) can set ratings — everyone else, signed in or not, is locked
+ *  (the server enforces it for saved players, and online games use the server's ratings). */
+export const ratingsLocked = () => !admin;
 export const syncIsAdmin = () => !!user && admin;
 
 /** Pull the server's ratings for my players into this device (the admin may have changed them). */

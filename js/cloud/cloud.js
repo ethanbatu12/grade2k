@@ -176,6 +176,12 @@ export async function myOfficialRatings(userId) {
   const c = await getClient();
   return ensure(await c.from('players').select('id,attributes,position').eq('user_id', userId)) || [];
 }
+/** The official (server) ratings for these players, used for everyone in an online game. */
+export async function officialRatingsFor(ids) {
+  const c = await getClient();
+  if (!ids.length) return [];
+  return ensure(await c.from('players').select('id,user_id,attributes,position').in('id', ids)) || [];
+}
 // ---------------- online matches (server-checked) ----------------
 /** Tell the server I'm playing in this online match (so the host's result can count for me). */
 export async function joinOnlineMatch(matchKey, playerId, team) {

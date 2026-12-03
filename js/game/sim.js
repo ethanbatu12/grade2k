@@ -13,6 +13,8 @@ const v3 = (x = 0, y = 0, z = 0) => ({ x, y, z });
 const len2 = (x, z) => Math.hypot(x, z);
 const FT_SPOT = (hoop) => ({ x: hoop.x - hoop.side * (COURT.ftFromBaseline - COURT.hoopFromBaseline + 0.25), z: 0 });
 
+/** Everyone's top speed (no sprint button). */
+export const RUN_SPEED = 4.6;
 export const EMPTY_COMMAND = () => ({ moveX: 0, moveZ: 0, sprint: false, jump: false, shoot: false, finish: false, freeThrow: false, defend: false, steal: false, post: false, pass: false, passTo: null, move: null, face: null });
 
 // Post moves (hold R with the ball near the basket, then a move key). post: true = strength/size drive them.
@@ -243,14 +245,11 @@ export class GameSim {
     if (moving && a.ftMode && ml > 0.2) a.ftMode = false;
 
     a.defending = !!cmd.defend && !a.action && a.onGround && !a.hasBall;
-    const sprinting = cmd.sprint && moving && a.energy > 0.02 && !a.defending;
-    if (sprinting) a.energy = Math.max(0, a.energy - prof.staminaDrain * dt);
-    else a.energy = Math.min(1, a.energy + prof.staminaRegen * dt * (moving ? 0.5 : 1));
+    // no sprinting: everyone moves at the same speed; dribble moves (bursts) are what create separation
+    a.energy = Math.min(1, a.energy + prof.staminaRegen * dt * (moving ? 0.5 : 1));
     const tired = a.energy < 0.25 ? 0.75 + a.energy : 1;
-    // with the ball, good handlers keep (almost) their full speed and burst; weak ones are slower and stiffer
-    const ballMult = a.hasBall ? 0.84 + 0.16 * prof.handle : 1;
-    const top = a.held && a.hasBall ? 1.4 : a.posting ? prof.runSpeed * (0.36 + 0.12 * prof.post) * tired
-      : (sprinting ? (a.hasBall ? prof.sprintSpeedBall : prof.sprintSpeed) : prof.runSpeed * ballMult) * tired * (a.defending ? 0.62 : 1);
+    const top = a.held && a.hasBall ? 1.4 : a.posting ? RUN_SPEED * (0.36 + 0.12 * prof.post) * tired
+      : RUN_SPEED * tired * (a.defending ? 0.9 : 1);
 
     if (a.action && (a.action.type === 'layup' || a.action.type === 'dunk' || a.action.type === 'move')) {
       // scripted: take-off velocity (finishes) or the burst of a dribble move
@@ -681,6 +680,7 @@ export class GameSim {
       if (d > 1.9) continue;
       const pd = o.data.attributes.perimeterDefense;
       if (!M.ankle) continue;
+      if (!(o.reachT > 0)) continue; // only a defender who's reaching can get his ankles broken
       const edge = M.post
         ? (at.strength - o.data.attributes.strength) * 0.004 + (at.closeShot - o.data.attributes.interiorDefense) * 0.003 + h * 0.08
         : (at.ballHandle - pd) * 0.006;
@@ -893,7 +893,23 @@ export class GameSim {
     const low = this.ball.pos.y < h.prof.heightM * 0.35 ? -0.04 : 0.04; // ball at the top of the bounce is easier
     const loose = (0.5 - (h.prof.handle ?? 0.5)) * 0.12;       // shaky handles cough it up
     let p = 0.2 + (st - bh) * 0.006 + ballSide + low + loose + (reach - d) * 0.12;
-    if (h.action && h.action.type === 'move') p *= MOVES[h.action.move].protect;
+    if (h.action && h.action.type === 'move') {
+      // reaching in while he's mid-move: that's how ankles get broken
+      const M = MOVES[h.action.move];
+      if (M.ankle && !h.action.ankled && d < 1.9) {
+        h.action.ankled = true;
+        const at = h.data.attributes, sk = h.action.skill ?? 0.5;
+        const edge = M.post ? (at.strength - a.data.attributes.strength) * 0.004 + (at.closeShot - a.data.attributes.interiorDefense) * 0.003
+          : (at.ballHandle - a.data.attributes.perimeterDefense) * 0.006;
+        const pa = Math.max(0.03, Math.min(0.5, 0.06 + edge + M.ankle * (0.5 + sk)));
+        if (this.rng() < pa) {
+          a.stumble = 0.6 + this.rng() * 0.6; a.vel.x *= 0.2; a.vel.z *= 0.2;
+          this.emit('ankles', { actorId: h.id, victim: a.id, move: h.action.move });
+          return;
+        }
+      }
+      p *= MOVES[h.action.move].protect;
+    }
     if (h.posting) p *= 0.35 + 0.3 * (1 - h.prof.post); // backing down: the ball is shielded behind your body // spins/behind-the-back shield it, crosses expose it
     p = Math.max(0.04, Math.min(0.6, p));
     if (this.rng() < p) {

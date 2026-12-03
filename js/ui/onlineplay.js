@@ -7,7 +7,7 @@ import { topbar, bindNav, esc, $, toast, ovrColor } from './common.js';
 import { getPlayers, getPlayer, getMyPlayerId, getProfile, getProg, displayName, playerLevel } from '../store.js';
 import { activeForm, activePackages, cpuPackages } from '../data/levels.js';
 import { calcOverall } from '../data/attributes.js';
-import { isConfigured, getMode, joinOnlineMatch, recordOnlineMatch } from '../cloud/cloud.js';
+import { isConfigured, getMode, joinOnlineMatch, recordOnlineMatch, officialRatingsFor } from '../cloud/cloud.js';
 import { getSyncUser, flushNow } from '../cloud/sync.js';
 import { MODES, newCode, cleanCode, joinRoom, currentRoom, clientId } from '../net/room.js';
 
@@ -205,12 +205,23 @@ async function hostStart(room) {
   const cfg = room.me().cfg, n = MODES[cfg.mode];
   const { makeCpuPlayer } = await import('../game/game.js');
   const ms = room.members();
+  // nobody brings their own ratings online: everyone plays with the official ratings saved on the server
+  // (players that aren't saved there — guests — play at 60 across the board)
+  const humanIds = ms.map(x => x.playerId).filter(Boolean);
+  const official = await officialRatingsFor(humanIds).catch(() => null);
+  const fixBuild = (h) => {
+    if (!official || !h.build) return h.build;
+    const row = official.find(r => r.id === h.playerId && (!h.userId || r.user_id === h.userId));
+    const attributes = row ? { ...h.build.attributes, ...row.attributes } : Object.fromEntries(Object.keys(h.build.attributes || {}).map(k => [k, 60]));
+    const position = row?.position || h.build.position;
+    return { ...h.build, attributes, position, overall: calcOverall(attributes, position) };
+  };
   const roster = [];
   for (let t = 0; t < 2; t++) {
     const humans = ms.filter(x => x.team === t);
     for (let i = 0; i < n; i++) {
       const slot = roster.length, h = humans[i];
-      if (h) roster.push({ slot, team: t, kind: 'human', cid: h.cid, name: h.name, userId: h.userId || null, playerId: h.playerId, build: h.build });
+      if (h) roster.push({ slot, team: t, kind: 'human', cid: h.cid, name: h.name, userId: h.userId || null, playerId: h.playerId, build: fixBuild(h) });
       else roster.push(cpuRow(slot, t, cfg.diff, makeCpuPlayer));
     }
   }
