@@ -3,8 +3,8 @@
 //  - your players' builds (no photos) → public `players` table, for the global database/leaderboards
 //  - your display name → public `profiles`
 // Game results are NOT synced from here: they go through record_game() on the server (see game.js).
-import { loadSave, storeSave, publishPlayers, unpublishPlayers, myPublishedIds, setDisplayName, getMyProfileRow } from './cloud.js';
-import { setNamespace, getSaveBlob, applySaveBlob, onChange, peekSave, hasLocalData, getPlayers, getProfile, playerLevel } from '../store.js';
+import { loadSave, storeSave, publishPlayers, unpublishPlayers, myPublishedIds, setDisplayName, getMyProfileRow, isAdmin, myOfficialRatings } from './cloud.js';
+import { setNamespace, getSaveBlob, applySaveBlob, onChange, peekSave, hasLocalData, getPlayers, getProfile, playerLevel, setOfficialRatings } from '../store.js';
 import { getArchetype } from '../data/archetypes.js';
 import { getBadges } from '../data/badges.js';
 
@@ -19,6 +19,17 @@ let pushing = null;
 const statusListeners = new Set();
 export const getSyncStatus = () => status;
 export const getSyncUser = () => user;
+let admin = false;
+/** Signed in and not the admin -> ratings can't be changed in the creator (the server enforces it too). */
+export const ratingsLocked = () => !!user && !admin;
+export const syncIsAdmin = () => !!user && admin;
+
+/** Pull the server's ratings for my players into this device (the admin may have changed them). */
+async function pullOfficialRatings() {
+  if (!user) return;
+  const rows = await myOfficialRatings(user.id).catch(() => []);
+  if (rows.length) setOfficialRatings(rows);
+}
 export function onSyncStatus(fn) { statusListeners.add(fn); fn(status); return () => statusListeners.delete(fn); }
 const setStatus = (s) => { status = s; statusListeners.forEach(fn => { try { fn(s); } catch {} }); };
 
@@ -86,6 +97,7 @@ async function upload() {
   const run = (async () => {
     await storeSave(user.id, getSaveBlob());
     await publishChanges();
+    if (!admin) await pullOfficialRatings();
   })();
   pushing = run;
   try {
@@ -162,6 +174,7 @@ export async function startSync(u, { askImport } = {}) {
   const merged = remote ? mergeSaves(local, remote) : local;
   if (merged.profile && !merged.profile.displayName) merged.profile.displayName = publishedName || u.user_metadata?.display_name || (u.email || '').split('@')[0];
   applySaveBlob(merged);
+  admin = await isAdmin().catch(() => false);
   unsub = onChange(schedule);
   window.addEventListener('online', upload);
   window.addEventListener('pagehide', flush);
@@ -176,6 +189,6 @@ export function stopSync() {
   clearTimeout(timer); clearTimeout(retry);
   window.removeEventListener('online', upload);
   window.removeEventListener('pagehide', flush);
-  user = null; published = new Map(); publishedName = null;
+  user = null; admin = false; published = new Map(); publishedName = null;
   setStatus('off');
 }

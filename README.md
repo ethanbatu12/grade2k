@@ -33,6 +33,23 @@ One-time owner setup:
 
 Settings → "Download backup" still saves a JSON file you can restore anywhere.
 
+## Online & team games (Play Online)
+- Modes: **1v1, 2v2, 3v3** (half court, make it take it, check at the top after a make/violation/out of bounds,
+  take it back past the arc after a stop, first to 11/15/21 win by 2) and **5v5** (full court, teams switch ends at
+  halftime, 4 quarters + OT, game clock + 24s shot clock, inbound after a make, reach-in and shooting fouls,
+  team fouls/bonus, free throws, 6 fouls = fouled out).
+- **T = pass** in team games (to the teammate you point at, favoring open players; lobs over a defender in the lane).
+  Quick tap of Shoot = pump fake (you pick up your dribble: then moving = travel, a dribble move = double dribble).
+  Jumping with the ball and landing with it = travel.
+- Create Private Match → room code + invite link → lobby (teams, switch team, ready, host settings, CPU fill) → play.
+  Practice vs CPU (offline) uses the same rules.
+- How it works: rooms run on your Supabase project's Realtime (no extra server). The host's browser runs the official
+  game; everyone else sends their controls and draws the host's state. Results go to `record_online_match()` on the
+  server, which only counts signed-in players who joined that match and checks every stat line and the team totals.
+- Ratings are admin-only: friends' players start at 60 everywhere; the admin edits ratings in Admin Dashboard.
+- Each player has their own level, XP, jump-shot forms, upgrades and packages.
+- Database update for an existing project: run `supabase/update-2026-12.sql` once (safe to re-run).
+
 ## Profile & leveling
 Every shot earns XP; levels unlock rank titles and better jump-shot forms (bigger green windows / faster release),
 and each level adds a little to your green windows on its own. Profile shows lifetime stats, achievements and recent sessions.

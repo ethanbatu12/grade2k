@@ -1,0 +1,251 @@
+// Play Online: pick a mode, create a private match or join with a room code, then the lobby
+// (teams, ready buttons, host settings, CPU fill) and the game itself.
+//   #/online          — online menu
+//   #/room/<CODE>     — lobby
+//   #/online/play     — the match (host runs it, everyone else sends controls / draws)
+import { topbar, bindNav, esc, $, toast, ovrColor } from './common.js';
+import { getPlayers, getPlayer, getMyPlayerId, getProfile, getProg, displayName, playerLevel } from '../store.js';
+import { activeForm, activePackages, cpuPackages } from '../data/levels.js';
+import { calcOverall } from '../data/attributes.js';
+import { isConfigured, getMode, joinOnlineMatch, recordOnlineMatch } from '../cloud/cloud.js';
+import { getSyncUser, flushNow } from '../cloud/sync.js';
+import { MODES, newCode, cleanCode, joinRoom, currentRoom, clientId } from '../net/room.js';
+
+const PREF = 'grade2k.online.v1';
+const prefs = () => { try { return JSON.parse(localStorage.getItem(PREF)) || {}; } catch { return {}; } };
+const savePrefs = (p) => { try { localStorage.setItem(PREF, JSON.stringify({ ...prefs(), ...p })); } catch {} };
+
+/** What I bring into a game: my player's build (no photo) + this player's own form and packages. */
+function myBuild(playerId) {
+  const p = getPlayer(playerId);
+  if (!p) return null;
+  const { photo, ...rest } = p;
+  const g = getProg(p.id);
+  return { ...rest, form: activeForm(g), pkgs: activePackages(g, p.attributes) };
+}
+const myName = () => (getProfile().displayName || '').trim() || prefs().name || '';
+
+// ---------------- online menu ----------------
+export function renderOnlineMenu(app) {
+  if (!isConfigured()) {
+    app.innerHTML = `<div class="screen">${topbar('Play Online')}<div class="panel empty"><h2>Online isn't switched on</h2><p class="muted">This copy of the game isn't connected to the online server.</p></div></div>`;
+    bindNav(app); return;
+  }
+  const players = getPlayers();
+  const pr = prefs();
+  let mode = pr.mode || '1v1';
+  let pid = pr.playerId && getPlayer(pr.playerId) ? pr.playerId : (getMyPlayerId() || players[0]?.id);
+  const signedIn = getMode() === 'cloud' && !!getSyncUser();
+  const draw = () => {
+    app.innerHTML = `
+    <div class="screen">
+      ${topbar('Play Online')}
+      <div class="panel">
+        <h2>1 · Mode</h2>
+        <div class="mode-grid">${Object.keys(MODES).map(m => `<button class="mode-card ${m === mode ? 'on' : ''}" data-m="${m}"><b>${m}</b><small>${m === '5v5' ? 'Full court · 4 quarters · fouls' : `Half court · make it take it`}</small></button>`).join('')}</div>
+        <h2 style="margin-top:18px">2 · Your player</h2>
+        ${players.length ? `<select class="input" id="pl" style="max-width:420px">${players.map(p => `<option value="${esc(p.id)}" ${p.id === pid ? 'selected' : ''}>${esc(displayName(p))} · ${calcOverall(p.attributes, p.position)} OVR · Lv ${levelOf(p.id)}</option>`).join('')}</select>`
+          : '<p class="muted">You need a player first. <a href="#/create">Create one</a>.</p>'}
+        <div class="field" style="margin-top:12px;max-width:420px"><label for="nm">Name in the lobby</label><input class="input" id="nm" maxlength="20" value="${esc(myName())}" placeholder="Your name"></div>
+        <p class="muted" style="font-size:13px;margin:6px 0 0">${signedIn ? '✅ Signed in — your stats, wins and losses save to your account.' : '⚠️ Playing as a guest — you can play, but stats only save when you\'re signed in.'}</p>
+      </div>
+      <div class="two-col" style="margin-top:18px">
+        <div class="panel">
+          <h2>Create Private Match</h2>
+          <p class="muted" style="margin-top:-6px">You host: you get a room code to send to your friends. Empty spots can be filled with CPUs.</p>
+          <button class="btn primary" id="create" ${players.length ? '' : 'disabled'}>Create ${mode} room</button>
+        </div>
+        <div class="panel">
+          <h2>Join With Room Code</h2>
+          <div style="display:flex;gap:8px"><input class="input" id="code" maxlength="6" placeholder="e.g. K7Q2M" style="text-transform:uppercase;max-width:180px"><button class="btn primary" id="join" ${players.length ? '' : 'disabled'}>Join</button></div>
+        </div>
+      </div>
+      <div class="panel" style="margin-top:18px">
+        <h2>Practice vs CPU (offline)</h2>
+        <p class="muted" style="margin-top:-6px">Same modes and rules, with CPU teammates and opponents — no internet needed.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">${Object.keys(MODES).map(m => `<button class="btn" data-local="${m}" ${players.length ? '' : 'disabled'}>${m} vs CPU</button>`).join('')}</div>
+      </div>
+    </div>`;
+    bindNav(app);
+    app.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { mode = b.dataset.m; savePrefs({ mode }); draw(); });
+    $('#pl', app)?.addEventListener('change', (e) => { pid = e.target.value; savePrefs({ playerId: pid }); });
+    const name = () => { const n = $('#nm', app).value.trim(); if (!n) { toast('Type a name first'); return null; } savePrefs({ name: n, playerId: pid }); return n; };
+    $('#create', app).onclick = () => { if (!name()) return; sessionStorage.setItem('grade2k.roomIntent', JSON.stringify({ host: true, mode })); location.hash = `#/room/${newCode()}`; };
+    $('#join', app).onclick = () => { if (!name()) return; const c = cleanCode($('#code', app).value); if (c.length < 4) { toast('Type the room code'); return; } sessionStorage.setItem('grade2k.roomIntent', JSON.stringify({ host: false })); location.hash = `#/room/${c}`; };
+    app.querySelectorAll('[data-local]').forEach(b => b.onclick = () => { if (!name()) return; startLocal(b.dataset.local, pid); });
+  };
+  draw();
+}
+const levelOf = (id) => playerLevel(id);
+
+// ---------------- local practice vs CPU ----------------
+let localGame = null;
+async function startLocal(mode, pid) {
+  const n = MODES[mode];
+  const { makeCpuPlayer } = await import('../game/game.js');
+  const build = myBuild(pid);
+  const roster = [];
+  for (let t = 0; t < 2; t++) for (let i = 0; i < n; i++) {
+    const slot = roster.length;
+    if (t === 0 && i === 0) roster.push({ slot, team: 0, kind: 'human', cid: clientId(), name: myName() || displayName(build), userId: getSyncUser()?.id || null, playerId: pid, build });
+    else roster.push(cpuRow(slot, t, 'pro', makeCpuPlayer));
+  }
+  localGame = { mode, roster, mySlot: 0, role: 'local', config: { to: 11, quarterLen: 150, diff: 'pro' }, matchKey: `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}` };
+  location.hash = '#/online/play';
+}
+function cpuRow(slot, team, diff, makeCpuPlayer) {
+  const b = makeCpuPlayer(diff);
+  b.id = `cpu${slot}`; b.name = `CPU ${slot + 1}`;
+  b.pkgs = cpuPackages(b.attributes, { rookie: 6, pro: 18, allstar: 30, hof: 50 }[diff] ?? 18);
+  return { slot, team, kind: 'cpu', name: `CPU (${diff})`, build: b };
+}
+
+// ---------------- lobby ----------------
+export async function renderLobby(app, m) {
+  const code = cleanCode(m[1]);
+  if (!isConfigured()) { location.hash = '#/online'; return; }
+  const pr = prefs();
+  const pid = pr.playerId && getPlayer(pr.playerId) ? pr.playerId : (getMyPlayerId() || getPlayers()[0]?.id);
+  if (!pid || !myName()) { toast('Pick a player and a name first'); location.hash = '#/online'; return; }
+  let intent = {};
+  try { intent = JSON.parse(sessionStorage.getItem('grade2k.roomIntent')) || {}; } catch {}
+  app.innerHTML = `<div class="screen">${topbar(`Room ${code}`)}<div class="panel"><p class="muted" style="margin:0">Connecting…</p></div></div>`;
+  bindNav(app);
+
+  let room;
+  const existing = currentRoom();
+  try {
+    if (existing && existing.code === code) room = existing;
+    else {
+      room = await joinRoom(code, { name: myName(), userId: getSyncUser()?.id || null, team: 0, ready: false, host: !!intent.host,
+        playerId: pid, build: myBuild(pid), cfg: intent.host ? { mode: intent.mode || '1v1', to: 11, quarterLen: 150, diff: 'pro', cpuFill: true } : null });
+      sessionStorage.removeItem('grade2k.roomIntent');
+    }
+  } catch (e) {
+    app.innerHTML = `<div class="screen">${topbar(`Room ${code}`)}<div class="panel empty"><h2>Couldn't join</h2><p class="muted">${esc(e.message)}</p><button class="btn" data-nav="#/online">Back</button></div></div>`;
+    bindNav(app); return;
+  }
+  // first time in: join the emptier team
+  if (!existing) {
+    await new Promise(r => setTimeout(r, 600));
+    const ms = room.members().filter(x => x.cid !== room.cid);
+    const t0 = ms.filter(x => x.team === 0).length, t1 = ms.filter(x => x.team === 1).length;
+    if (!room.isHost()) await room.setMe({ team: t0 <= t1 ? 0 : 1 });
+  } else await room.setMe({ ready: false, build: myBuild(room.me().playerId), playerId: room.me().playerId });
+
+  const cfgOf = () => room.host()?.cfg || { mode: '1v1', to: 11, quarterLen: 150, diff: 'pro', cpuFill: true };
+  let alive = true;
+  const link = `${location.origin}${location.pathname}#/room/${code}`;
+
+  const draw = () => {
+    if (!alive) return;
+    const ms = room.members(), cfg = cfgOf(), n = MODES[cfg.mode] || 1, host = room.host(), iAmHost = room.isHost();
+    const team = (t) => ms.filter(x => x.team === t);
+    const humansReady = ms.length > 0 && ms.every(x => x.ready || x.host);
+    const tooMany = [0, 1].some(t => team(t).length > n);
+    const empty = 2 * n - ms.length;
+    const canStart = iAmHost && humansReady && !tooMany && (empty === 0 || cfg.cpuFill);
+    const card = (x) => {
+      const b = x.build || {}, ovr = b.attributes ? calcOverall(b.attributes, b.position) : '?';
+      return `<div class="lobby-player ${x.cid === room.cid ? 'me' : ''}"><div class="sw" style="background:${esc(b.appearance?.skin || '#c68642')}"></div>
+        <div style="flex:1;min-width:0"><b>${esc(x.name || 'Player')}</b>${x.host ? ' <span class="pill" style="background:var(--accent);color:#160800">HOST</span>' : ''}
+        <div class="muted" style="font-size:12px">${esc(displayName(b))} · ${esc(b.position || '')} · <span style="color:${ovrColor(ovr)}">${ovr} OVR</span>${x.userId ? '' : ' · guest'}</div></div>
+        <span class="pill ${x.ready || x.host ? '' : 'soon'}" style="${x.ready || x.host ? 'background:#16a34a;color:#fff' : ''}">${x.host ? 'Host' : x.ready ? 'Ready' : 'Not ready'}</span></div>`;
+    };
+    const col = (t) => `<div class="panel lobby-team"><h2 style="color:${t ? '#f87171' : '#60a5fa'}">Team ${t + 1} <span class="muted" style="font-size:14px">${team(t).length}/${n}</span></h2>
+      ${team(t).map(card).join('')}${Array.from({ length: Math.max(0, n - team(t).length) }, () => `<div class="lobby-player empty">${cfg.cpuFill ? '🤖 CPU will fill this spot' : 'Open spot'}</div>`).join('')}</div>`;
+    app.innerHTML = `
+    <div class="screen">
+      ${topbar(`Room ${code}`, '<button class="btn small" id="leave">Leave room</button>')}
+      <div class="panel">
+        <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+          <div><div class="muted" style="font-size:12px">ROOM CODE</div><div class="room-code">${code}</div></div>
+          <div style="flex:1;min-width:240px"><div class="muted" style="font-size:12px">INVITE LINK — send it to your friends</div>
+            <div style="display:flex;gap:6px"><input class="input" id="link" readonly value="${esc(link)}"><button class="btn small" id="copy">Copy</button></div></div>
+          <div><div class="muted" style="font-size:12px">MODE</div><b style="font-size:22px">${esc(cfg.mode)}</b> <span class="muted">${cfg.mode === '5v5' ? `full court · ${Math.round(cfg.quarterLen / 60 * 10) / 10}-min quarters` : `half court · to ${cfg.to}`}</span></div>
+        </div>
+      </div>
+      <div class="two-col" style="margin-top:18px">${col(0)}${col(1)}</div>
+      <div class="panel" style="margin-top:18px">
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+          <button class="btn" id="switch">Switch team</button>
+          ${iAmHost ? '' : `<button class="btn ${room.me().ready ? '' : 'primary'}" id="ready">${room.me().ready ? 'Not ready' : 'Ready'}</button>`}
+          ${iAmHost ? `
+            <span class="muted">Mode</span><select class="input" id="mode" style="width:auto">${Object.keys(MODES).map(x => `<option ${x === cfg.mode ? 'selected' : ''}>${x}</option>`).join('')}</select>
+            ${cfg.mode === '5v5' ? `<span class="muted">Quarters</span><select class="input" id="ql" style="width:auto">${[60, 120, 150, 180, 300].map(x => `<option value="${x}" ${x === cfg.quarterLen ? 'selected' : ''}>${x / 60} min</option>`).join('')}</select>`
+              : `<span class="muted">Game to</span><select class="input" id="to" style="width:auto">${[11, 15, 21].map(x => `<option ${x === cfg.to ? 'selected' : ''}>${x}</option>`).join('')}</select>`}
+            <span class="muted">CPU</span><select class="input" id="diff" style="width:auto">${['rookie', 'pro', 'allstar', 'hof'].map(x => `<option value="${x}" ${x === cfg.diff ? 'selected' : ''}>${{ rookie: 'Rookie', pro: 'Pro', allstar: 'All-Star', hof: 'Hall of Fame' }[x]}</option>`).join('')}</select>
+            <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="fill" ${cfg.cpuFill ? 'checked' : ''}> Fill empty spots with CPUs</label>
+            <button class="btn primary" id="start" ${canStart ? '' : 'disabled'}>Start game</button>` : `<span class="muted">Waiting for ${esc(host?.name || 'the host')} to start…</span>`}
+        </div>
+        <p class="muted" style="font-size:12px;margin:10px 0 0">${tooMany ? `⚠️ Too many players on one team for ${cfg.mode} — someone switch teams.` : !humansReady ? 'Waiting for everyone to press Ready.' : empty > 0 && !cfg.cpuFill ? `Waiting for ${empty} more player${empty === 1 ? '' : 's'} (or turn on CPU fill).` : 'Everyone\'s ready.'}</p>
+      </div>
+    </div>`;
+    bindNav(app);
+    $('#copy', app).onclick = () => { navigator.clipboard?.writeText(link).then(() => toast('Invite link copied'), () => { $('#link', app).select(); toast('Press Cmd+C to copy'); }); };
+    $('#leave', app).onclick = async () => { await room.leave(); location.hash = '#/online'; };
+    $('#switch', app).onclick = () => room.setMe({ team: room.me().team ? 0 : 1, ready: false });
+    $('#ready', app)?.addEventListener('click', () => room.setMe({ ready: !room.me().ready }));
+    const setCfg = (patch) => room.setMe({ cfg: { ...cfgOf(), ...patch } });
+    $('#mode', app)?.addEventListener('change', e => setCfg({ mode: e.target.value }));
+    $('#to', app)?.addEventListener('change', e => setCfg({ to: Number(e.target.value) }));
+    $('#ql', app)?.addEventListener('change', e => setCfg({ quarterLen: Number(e.target.value) }));
+    $('#diff', app)?.addEventListener('change', e => setCfg({ diff: e.target.value }));
+    $('#fill', app)?.addEventListener('change', e => setCfg({ cpuFill: e.target.checked }));
+    $('#start', app)?.addEventListener('click', () => hostStart(room));
+  };
+  const offMembers = room.on('members', draw);
+  const offStart = room.on('start', (g) => { room.game = g; location.hash = '#/online/play'; });
+  const offLeft = room.on('left', (msg) => { if (msg.host && !room.isHost()) { toast('The host closed the room'); room.leave(); location.hash = '#/online'; } });
+  draw();
+  return () => { alive = false; offMembers(); offStart(); offLeft(); };
+}
+
+async function hostStart(room) {
+  const cfg = room.me().cfg, n = MODES[cfg.mode];
+  const { makeCpuPlayer } = await import('../game/game.js');
+  const ms = room.members();
+  const roster = [];
+  for (let t = 0; t < 2; t++) {
+    const humans = ms.filter(x => x.team === t);
+    for (let i = 0; i < n; i++) {
+      const slot = roster.length, h = humans[i];
+      if (h) roster.push({ slot, team: t, kind: 'human', cid: h.cid, name: h.name, userId: h.userId || null, playerId: h.playerId, build: h.build });
+      else roster.push(cpuRow(slot, t, cfg.diff, makeCpuPlayer));
+    }
+  }
+  const game = { mode: cfg.mode, roster, config: { to: cfg.to, quarterLen: cfg.quarterLen, diff: cfg.diff }, matchKey: `${room.code}-${Date.now().toString(36)}` };
+  room.game = game;
+  await room.send('start', game);
+  location.hash = '#/online/play';
+}
+
+// ---------------- the match ----------------
+export async function renderOnlineGame(app) {
+  const room = currentRoom();
+  const g = localGame || room?.game;
+  if (!g) { location.hash = '#/online'; return; }
+  const isLocal = !!localGame;
+  const mySlot = isLocal ? 0 : g.roster.findIndex(r => r.cid === room.cid);
+  if (mySlot < 0) { toast('This game started without you'); location.hash = room ? `#/room/${room.code}` : '#/online'; return; }
+  const role = isLocal ? 'local' : room.isHost() ? 'host' : 'client';
+  const me = g.roster[mySlot];
+  // signed in: tell the server I'm in this match (so the host's result can count for me)
+  if (getSyncUser() && me.playerId && !isLocal) { flushNow().then(() => joinOnlineMatch(g.matchKey, me.playerId, me.team)).catch(e => console.warn('join match', e)); }
+  const { startTeamGame } = await import('../game/teamgame.js');
+  return startTeamGame(app, {
+    ...g, mySlot, role, net: isLocal ? null : room,
+    onExit: (to) => { if (isLocal) localGame = null; location.hash = to || (isLocal ? '#/online' : `#/room/${room.code}`); },
+    onResult: async (res) => {
+      if (!getSyncUser()) return null;
+      const anyUser = res.box.some(r => r.userId);
+      if (!anyUser) return null;
+      if (isLocal) await flushNow();
+      await new Promise(r => setTimeout(r, isLocal ? 0 : 1500)); // let everyone's "I'm in" land first
+      await recordOnlineMatch({ match_key: res.matchKey, mode: res.mode, duration_s: Math.max(30, res.duration), target: res.target,
+        score: res.score, winner: res.winner, local: isLocal,
+        players: res.box.map(r => ({ user_id: r.userId, player_id: r.playerId, team: r.team, pts: r.pts, fgm: r.fgm, fga: r.fga, tpm: r.tpm, tpa: r.tpa, ftm: r.ftm, fta: r.fta, reb: r.reb, ast: r.ast, stl: r.stl, blk: r.blk, greens: r.greens, dunks: r.dunks })) });
+      return 'Results saved to everyone\'s online career';
+    },
+  });
+}

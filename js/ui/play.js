@@ -6,9 +6,8 @@ import { playerCard, topbar, bindNav, esc, $, $$ } from './common.js';
 const MODES = [
   { id: 'shootaround', name: 'Shootaround', desc: 'Free practice on a full court. Shots, layups, dunks and free throws all count toward your stats.' },
   { id: 'defender', name: 'Shootaround + Defender', desc: 'Practice against a CPU defender who guards, contests, blocks and steals.' },
-  { id: '1v1', name: '1v1 vs CPU', desc: 'Half court, 2s and 3s. Loser\'s ball after a make; take it back past the arc after a stop.' },
-  { id: '5v5', name: '5v5 Game', desc: 'Full teams built from your class.', soon: 'Coming in Stage 3' },
-  { id: 'online', name: 'Play a Friend Online', desc: 'Head-to-head over the internet.', soon: 'Coming in a later stage' },
+  { id: '1v1', name: '1v1 vs CPU', desc: 'Half court, 2s and 3s. Make it take it; take it back past the arc after a stop.' },
+  { id: 'online', name: 'Play Online / Team Games', desc: '1v1, 2v2, 3v3 and 5v5 with friends (room codes) or vs CPU.', nav: '#/online' },
 ];
 const KEY = 'grade2k.match.v1';
 
@@ -64,7 +63,7 @@ export function renderPlaySetup(app) {
     bindNav(app);
     $$('.mode[data-mode]', app).forEach(el => {
       if (el.classList.contains('disabled')) return;
-      const choose = () => { st.mode = el.dataset.mode; draw(); };
+      const choose = () => { if (el.dataset.mode === 'online') { location.hash = '#/online'; return; } st.mode = el.dataset.mode; draw(); };
       el.addEventListener('click', choose);
       el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(); } });
     });

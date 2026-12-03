@@ -144,7 +144,7 @@ export const KEYBIND_LABELS = {
   forward: 'Move forward', back: 'Move back', left: 'Move left', right: 'Move right',
   sprint: 'Sprint', jump: 'Jump', shoot: 'Shoot (hold & release) — near the rim on a drive it lays up / dunks', finish: 'Layup / Dunk only (near rim)',
   defend: 'Defensive stance (hold, on defense)', steal: 'Steal (defense) / Post up (hold, with the ball)',
-  cross: 'Crossover', euro: 'Euro step (with the ball)', btl: 'Between the legs', btb: 'Behind the back', spin: 'Spin move', hesi: 'Hesitation', stepback: 'Step-back', freeThrow: 'Go to free-throw line', camera: 'Switch camera', help: 'Show / hide controls', shiftLock: 'Shift lock on/off (camera locks behind you, mouse aims)',
+  cross: 'Crossover', euro: 'Euro step (with the ball)', btl: 'Between the legs', btb: 'Behind the back', spin: 'Spin move', hesi: 'Hesitation', stepback: 'Step-back', freeThrow: 'Pass (team games) / free-throw line (Shootaround)', camera: 'Switch camera', help: 'Show / hide controls', shiftLock: 'Shift lock on/off (camera locks behind you, mouse aims)',
 };
 export const DEFAULT_SETTINGS = {
   keybinds: { ...DEFAULT_KEYBINDS },
@@ -208,6 +208,21 @@ export function saveProg(playerId, prog) {
   const p = getProfile();
   p.prog = { ...(p.prog || {}), [playerId]: { ...prog, updatedAt: Date.now() } };
   saveProfile(p);
+}
+/** Overwrite my players' ratings/position with the server's official ones (no-op if they already match). */
+export function setOfficialRatings(rows) {
+  const players = getPlayers();
+  let changed = false;
+  for (const r of rows) {
+    const p = players.find(x => x.id === r.id);
+    if (!p) continue;
+    if (JSON.stringify(p.attributes) !== JSON.stringify(r.attributes) || p.position !== r.position) {
+      p.attributes = { ...p.attributes, ...r.attributes }; p.position = r.position;
+      p.overall = calcOverall(p.attributes, p.position); changed = true;
+    }
+  }
+  if (changed) write(KEYS.players, players, { silent: true });
+  return changed;
 }
 export const playerLevel = (playerId) => levelFromXp(getProg(playerId).xp).level;
 

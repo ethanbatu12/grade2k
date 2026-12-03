@@ -13,7 +13,7 @@ const v3 = (x = 0, y = 0, z = 0) => ({ x, y, z });
 const len2 = (x, z) => Math.hypot(x, z);
 const FT_SPOT = (hoop) => ({ x: hoop.x - hoop.side * (COURT.ftFromBaseline - COURT.hoopFromBaseline + 0.25), z: 0 });
 
-export const EMPTY_COMMAND = () => ({ moveX: 0, moveZ: 0, sprint: false, jump: false, shoot: false, finish: false, freeThrow: false, defend: false, steal: false, post: false, move: null, face: null });
+export const EMPTY_COMMAND = () => ({ moveX: 0, moveZ: 0, sprint: false, jump: false, shoot: false, finish: false, freeThrow: false, defend: false, steal: false, post: false, pass: false, passTo: null, move: null, face: null });
 
 // Post moves (hold R with the ball near the basket, then a move key). post: true = strength/size drive them.
 export const POST_MOVES = {
@@ -31,6 +31,9 @@ export class GameSim {
   constructor({ players, mode = 'shootaround', rng = Math.random, halfCourt = false }) {
     this.mode = mode;
     this.halfCourt = halfCourt; // 1v1: everyone attacks the right-hand hoop and stays on that half
+    this.attack = null;         // full court: { [team]: +1 | -1 } = which hoop each team attacks (set by the rules)
+    this.violations = false;    // travel / double dribble are called (team + online games)
+    this.fouls = false;         // reach-in and shooting fouls are called (5v5)
     this.rng = rng;
     this.time = 0;
     this.events = [];
@@ -67,7 +70,7 @@ export class GameSim {
       prevShoot: false,
       ftMode: false,
       landT: 0,
-      stats: { pts: 0, fgm: 0, fga: 0, tpm: 0, tpa: 0, ftm: 0, fta: 0, greens: 0, dunks: 0, layups: 0, streak: 0, bestStreak: 0, reb: 0, stl: 0, blk: 0 },
+      stats: { pts: 0, fgm: 0, fga: 0, tpm: 0, tpa: 0, ftm: 0, fta: 0, greens: 0, dunks: 0, layups: 0, streak: 0, bestStreak: 0, reb: 0, stl: 0, blk: 0, ast: 0, tov: 0, pf: 0 },
       stealCd: 0,
       dribbleHand: p.hand === 'Left' ? -1 : 1, // 1 = right hand, -1 = left
       moveCd: 0, chain: 0, chainUntil: -9, lastMoveEnd: -9, stumble: 0, stepbackUntil: -9,
@@ -79,7 +82,13 @@ export class GameSim {
   drainEvents() { const e = this.events; this.events = []; return e; }
 
   /** Nearest hoop by court half — the one you're attacking in Shootaround. */
-  targetHoop(actor) { return this.halfCourt || actor.pos.x >= 0 ? HOOPS[1] : HOOPS[0]; }
+  targetHoop(actor) {
+    if (this.halfCourt) return HOOPS[1];
+    if (this.attack && actor.team in this.attack) return this.attack[actor.team] > 0 ? HOOPS[1] : HOOPS[0];
+    return actor.pos.x >= 0 ? HOOPS[1] : HOOPS[0];
+  }
+  /** The hoop a team defends (full court). */
+  defendHoop(team) { return this.attack ? (this.attack[team] > 0 ? HOOPS[0] : HOOPS[1]) : HOOPS[1]; }
 
   actorById(id) { return this.actors.find(a => a.id === id); }
   holder() { return this.ball.heldBy ? this.actorById(this.ball.heldBy) : null; }
@@ -174,6 +183,21 @@ export class GameSim {
     const shootReleased = !cmd.shoot && a.prevShoot;
     a.prevShoot = cmd.shoot;
 
+    // ---- passing (T): to the teammate that best matches the direction you're pushing / facing ----
+    if (cmd.pass && a.hasBall && (!a.action || a.action.type === 'pumpfake')) this._pass(a, cmd);
+
+    // ---- picked up your dribble (after a pump fake): pivot only; moving or dribbling again is a violation ----
+    if (a.held && a.hasBall && !a.action) {
+      const off = len2(a.pos.x - a.heldSpot.x, a.pos.z - a.heldSpot.z);
+      if (cmd.move && DRIBBLE_MOVES[cmd.move]) {
+        a.held = false; cmd = { ...cmd, move: null };
+        if (this.violations) { this.emit('violation', { actorId: a.id, kind: 'double dribble' }); return; }
+      } else if (off > 0.7) {
+        a.held = false;
+        if (this.violations) { this.emit('violation', { actorId: a.id, kind: 'travel' }); return; }
+      }
+    }
+
     // ---- post up: hold R with the ball near the basket ----
     const distH = len2(hoop.x - a.pos.x, hoop.z - a.pos.z);
     if (!cmd.post) { a.postBlock = false; a.postFarSaid = false; }
@@ -207,6 +231,7 @@ export class GameSim {
     if (!a.action && a.onGround && cmd.jump) {
       a.vel.y = Math.sqrt(2 * GRAVITY * prof.maxJump);
       a.onGround = false;
+      a.jumpedWithBall = a.hasBall;
       this.emit('jump', { actorId: a.id });
     }
 
@@ -224,7 +249,7 @@ export class GameSim {
     const tired = a.energy < 0.25 ? 0.75 + a.energy : 1;
     // with the ball, good handlers keep (almost) their full speed and burst; weak ones are slower and stiffer
     const ballMult = a.hasBall ? 0.84 + 0.16 * prof.handle : 1;
-    const top = a.posting ? prof.runSpeed * (0.36 + 0.12 * prof.post) * tired
+    const top = a.held && a.hasBall ? 1.4 : a.posting ? prof.runSpeed * (0.36 + 0.12 * prof.post) * tired
       : (sprinting ? (a.hasBall ? prof.sprintSpeedBall : prof.sprintSpeed) : prof.runSpeed * ballMult) * tired * (a.defending ? 0.62 : 1);
 
     if (a.action && (a.action.type === 'layup' || a.action.type === 'dunk' || a.action.type === 'move')) {
@@ -261,7 +286,7 @@ export class GameSim {
 
     // facing
     let wantYaw = a.facing;
-    if (a.action && a.action.type === 'move') wantYaw = a.facing; // the move script steers
+    if (a.action && (a.action.type === 'move' || a.action.type === 'pass')) wantYaw = a.facing; // the move script / pass steers
     else if (a.action) wantYaw = Math.atan2(hoop.x - a.pos.x, hoop.z - a.pos.z);
     else if (a.posting) wantYaw = Math.atan2(a.pos.x - hoop.x, a.pos.z - hoop.z); // back to the basket
     else if (cmd.face != null) wantYaw = cmd.face; // shift lock
@@ -280,6 +305,9 @@ export class GameSim {
     if (a.pos.y <= 0 && !a.onGround) {
       a.pos.y = 0; a.vel.y = 0; a.onGround = true; a.landT = this.time;
       this.emit('land', { actorId: a.id });
+      // jumped with the ball and came down still holding it (no shot, no pass): traveling
+      if (a.jumpedWithBall && a.hasBall && !a.action && this.violations) this.emit('violation', { actorId: a.id, kind: 'travel' });
+      a.jumpedWithBall = false;
       if (a.action && a.action.released) a.action = null;
       if (a.action && (a.action.type === 'layup' || a.action.type === 'dunk')) { a.vel.x *= 0.3; a.vel.z *= 0.3; }
     }
@@ -310,7 +338,7 @@ export class GameSim {
     if (a.action) this._stepAction(a, dt, shootReleased, hoop);
 
     // ---- dribble ----
-    if (a.hasBall && (!a.action || a.action.type === 'move')) {
+    if (a.hasBall && !a.held && (!a.action || a.action.type === 'move')) {
       const prev = a.dribblePhase;
       a.dribblePhase += dt * Math.PI * 2 * (1.45 + 0.6 * a.prof.handle + hs * 0.22); // quicker, tighter pound for good handlers
       // a bounce happens every half cycle when |cos| hits 0
@@ -382,6 +410,7 @@ export class GameSim {
   _stepAction(a, dt, shootReleased, hoop) {
     const act = a.action;
     act.t += dt;
+    if (act.type === 'pass' || act.type === 'pumpfake') { if (act.t >= act.dur) a.action = null; return; }
     if (act.type === 'move') {
       const k = Math.min(1, act.t / act.dur);
       let sp = act.speed * (k < 0.75 ? 1 : 0.65), bx = act.bx, bz = act.bz;
@@ -460,6 +489,8 @@ export class GameSim {
         a.vel.y = Math.sqrt(2 * GRAVITY * h); a.onGround = false; act.jumped = true;
         if (act.style === 'fade') { const hx = act.hoop.x - a.pos.x, hz = act.hoop.z - a.pos.z, hl = len2(hx, hz) || 1; const fs = 1.2 + 0.6 * a.prof.post; a.vel.x = -hx / hl * fs; a.vel.z = -hz / hl * fs; }
       }
+      // a quick tap (let go before you leave the floor) is a pump fake: you pick up your dribble
+      if (!act.released && shootReleased && !act.jumped && act.kind !== 'ft') { this._pumpFake(a); return; }
       if (!act.released && (shootReleased || act.fill >= 1.25)) this._releaseJumper(a, act.fill);
       if (act.released && a.onGround && act.t > 0.3) a.action = null;
     } else {
@@ -524,16 +555,18 @@ export class GameSim {
     // backspin around the axis perpendicular to the flight
     const h = Math.hypot(vel.x, vel.z) || 1;
     b.spin.x = -(vel.z / h) * 18; b.spin.z = (vel.x / h) * 18;
-    b.shot = { by: a.id, team: a.team, ...shot, resolved: false, made: false, t0: this.time };
+    b.shot = { by: a.id, team: a.team, ...shot, resolved: false, made: false, t0: this.time,
+      assistBy: a.assistFrom && this.time < (a.assistUntil || 0) ? a.assistFrom : null };
+    a.assistFrom = null; a.held = false; b.pass = null;
     b.lastTouchTeam = a.team;
     b.noPickupUntil = this.time + 0.45;
   }
 
   _giveBall(a) {
     const b = this.ball;
-    if (b.heldBy && b.heldBy !== a.id) { const o = this.actorById(b.heldBy); if (o) o.hasBall = false; }
-    b.heldBy = a.id; a.hasBall = true; b.lastTouchTeam = a.team;
-    b.vel = v3(); b.noPickupUntil = this.time + 0.2;
+    if (b.heldBy && b.heldBy !== a.id) { const o = this.actorById(b.heldBy); if (o) { o.hasBall = false; o.held = false; } }
+    b.heldBy = a.id; a.hasBall = true; b.lastTouchTeam = a.team; a.held = false;
+    b.vel = v3(); b.noPickupUntil = this.time + 0.2; b.pass = null;
     b.pos = this._heldBallPos(a);
   }
 
@@ -560,6 +593,7 @@ export class GameSim {
         return { x: hip.x + (set.x - hip.x) * k, y: hip.y + (set.y - hip.y) * k, z: hip.z + (set.z - hip.z) * k };
       }
       if (act.type === 'move') return this._moveBallPos(a, act);
+      if (act.type === 'pumpfake') { const H = a.prof.heightM, k = Math.sin(Math.min(1, act.t / act.dur) * Math.PI); return { x: a.pos.x + Math.sin(a.facing) * 0.25, y: a.pos.y + H * (0.68 + 0.22 * k), z: a.pos.z + Math.cos(a.facing) * 0.25 }; }
       // layup/dunk: carry from chest to full extension (packages take their own route)
       const k = Math.min(1, act.t / act.tApex);
       const ext = this._handPos(a);
@@ -576,6 +610,7 @@ export class GameSim {
       if (act.pkg === 'btl') { const dip = Math.sin(Math.min(1, k / 0.7) * Math.PI); return { x: lin.x - fx * dip * 0.25, y: lin.y - dip * H * 0.4, z: lin.z - fz * dip * 0.25 }; }
       return lin;
     }
+    if (a.held) { const H = a.prof.heightM; return { x: a.pos.x + Math.sin(a.facing) * 0.28, y: a.pos.y + H * 0.66, z: a.pos.z + Math.cos(a.facing) * 0.28 }; }
     return this._dribblePos(a, a.dribblePhase);
   }
 
@@ -660,7 +695,7 @@ export class GameSim {
     // shaky handles can cough it up when someone's right there — and so can anyone spamming moves
     const risk = (M.post ? Math.max(0, 0.4 - h) * 0.15 : Math.max(0, 55 - at.ballHandle) * 0.004) + Math.max(0, chain - 2) * 0.05 * (1.2 - h);
     if (close && this.rng() < risk) {
-      const b = this.ball; b.heldBy = null; a.hasBall = false; a.action = null;
+      const b = this.ball; b.heldBy = null; a.hasBall = false; a.held = false; a.action = null;
       b.vel = { x: bx * 2 + (this.rng() - 0.5), y: 1, z: bz * 2 + (this.rng() - 0.5) }; b.shot = null; b.noPickupUntil = this.time + 0.2;
       this.emit('fumble', { actorId: a.id });
     }
@@ -748,23 +783,31 @@ export class GameSim {
       const missedShot = b.shot && b.shot.resolved && !b.shot.made && this.time - (b.shot.at || 0) < 6;
       let best = null, bestScore = -Infinity;
       for (const a of this.actors) {
-        if (a.action && !a.action.released) continue;
+        if (a.action && !a.action.released && a.action.type !== 'pass') continue;
+        if (b.pass && a.id === b.pass.by && this.time - b.pass.t0 < 0.45) continue; // can't catch your own pass
         const rb = b.shot && b.shot.team === a.team ? a.data.attributes.offRebound : a.data.attributes.defRebound;
-        const reachR = 0.55 + (rb ?? 60) * 0.0025;
+        // catching a pass: the target reaches for it; defenders only pick it off if it comes right at them
+        const reachR = (0.55 + (rb ?? 60) * 0.0025) * (b.pass && a.team !== b.pass.team ? 0.7 + (a.data.attributes.steal ?? 60) * 0.003 : 1) + (b.pass && b.pass.to === a.id ? 0.35 : 0);
         const dh = len2(b.pos.x - a.pos.x, b.pos.z - a.pos.z);
         const top = a.pos.y + a.prof.reach + 0.05;
         if (dh < reachR && b.pos.y < top && b.pos.y > a.pos.y - 0.1) {
-          const score = (reachR - dh) + (rb ?? 60) * 0.004 + this.rng() * 0.15;
+          const score = (reachR - dh) + (rb ?? 60) * 0.004 + this.rng() * 0.15 + (b.pass && b.pass.to === a.id ? 0.6 : 0);
           if (score > bestScore) { best = a; bestScore = score; }
         }
       }
       if (best) {
+        const pass = b.pass;
         const wasShot = b.shot && !b.shot.made;
         this._resolveMissIfOpen();
         this._giveBall(best);
         const rebound = wasShot && (missedShot || b.shot?.resolved);
         if (rebound) { best.stats.reb++; best.vel.x *= 0.3; best.vel.z *= 0.3; } // gather the rebound (don't fly out of bounds with it)
-        this.emit('pickup', { actorId: best.id, rebound: !!rebound, offensive: rebound && b.shot?.team === best.team });
+        this.emit('pickup', { actorId: best.id, rebound: !!rebound, offensive: rebound && b.shot?.team === best.team, pass: !!pass });
+        if (pass) {
+          const passer = this.actorById(pass.by);
+          if (best.team === pass.team) { best.assistFrom = pass.by; best.assistUntil = this.time + 6; this.emit('catch', { actorId: best.id, from: pass.by }); }
+          else { best.stats.stl++; if (passer) passer.stats.tov++; this.emit('steal', { actorId: best.id, from: pass.by, intercept: true }); }
+        }
         b.shot = null;
       }
     }
@@ -783,13 +826,15 @@ export class GameSim {
         if (b.shot.kind === 'ft') s.ftm++; else { s.fgm++; if (v === 3) s.tpm++; }
         if (b.shot.kind === 'dunk') s.dunks++;
         if (b.shot.kind === 'layup') s.layups++;
+        const helper = b.shot.assistBy && b.shot.kind !== 'ft' ? this.actorById(b.shot.assistBy) : null;
+        if (helper && helper.team === a.team) { helper.stats.ast++; this.emit('assist', { actorId: helper.id, to: a.id }); }
         s.streak++; s.bestStreak = Math.max(s.bestStreak, s.streak);
         this.emit('score', { actorId: a.id, value: v, kind: b.shot.kind, pkg: b.shot.pkg, green: b.shot.green, streak: s.streak });
       }
       this.emit('swish', { hoopSide: data.hoop.side });
       return;
     }
-    if (type === 'floor') this._resolveMissIfOpen();
+    if (type === 'floor') { this._resolveMissIfOpen(); b.pass = null; }
     this.emit(type, { speed: data.speed, hoopSide: data.hoop?.side });
   }
 
@@ -853,7 +898,7 @@ export class GameSim {
     p = Math.max(0.04, Math.min(0.6, p));
     if (this.rng() < p) {
       const b = this.ball;
-      b.heldBy = null; h.hasBall = false;
+      b.heldBy = null; h.hasBall = false; h.held = false;
       const dirx = (a.pos.x - h.pos.x) / (d || 1), dirz = (a.pos.z - h.pos.z) / (d || 1);
       b.vel = { x: dirx * 2.5 + (this.rng() - 0.5), y: 1.5, z: dirz * 2.5 + (this.rng() - 0.5) };
       b.shot = null; b.noPickupUntil = this.time + 0.15; b.lastTouchTeam = a.team;
@@ -861,6 +906,9 @@ export class GameSim {
       this.emit('steal', { actorId: a.id, from: h.id });
     } else {
       this.emit('stealMiss', { actorId: a.id, why: 'missed' });
+      if (this.fouls && this.rng() < Math.max(0.04, 0.08 + Math.max(0, 70 - st) * 0.003 + (ballSide < 0 ? 0.06 : 0))) {
+        this.emit('foul', { actorId: a.id, on: h.id, kind: 'reach' });
+      }
       // a whiff leaves you off balance for a beat (no free spamming)
       a.vel.x *= 0.5; a.vel.z *= 0.5;
     }
@@ -881,6 +929,17 @@ export class GameSim {
 
   /** A defender in the air (or just tall enough) with a hand up at the release point can swat the shot. */
   _checkBlock(shooter, from, hoop, ease) {
+    // 5v5: a close, aggressive contest can be a shooting foul (decided once per shot)
+    if (this.fouls && this.ball.shot && !this.ball.shot.fouled) {
+      for (const o of this.actors) {
+        if (o.team === shooter.team) continue;
+        const d = Math.hypot(o.pos.x - shooter.pos.x, o.pos.z - shooter.pos.z);
+        if (d > 1.05) continue;
+        const od = o.data.attributes;
+        const p = 0.04 + (o.onGround ? 0 : 0.06) + Math.max(0, 70 - ((od.block ?? 60) + (od.perimeterDefense ?? 60)) / 2) * 0.003 + (1.05 - d) * 0.08;
+        if (this.rng() < p) { this.ball.shot.fouled = { by: o.id }; this.emit('foul', { actorId: o.id, on: shooter.id, kind: 'shooting', value: this.ball.shot.value }); break; }
+      }
+    }
     for (const o of this.actors) {
       if (o.team === shooter.team) continue;
       const dx = o.pos.x - shooter.pos.x, dz = o.pos.z - shooter.pos.z, d = Math.hypot(dx, dz);
@@ -926,6 +985,98 @@ export class GameSim {
       const p = Math.max(0, Math.min(0.65, (0.12 + (o.data.attributes.block - 50) * 0.004 + Math.min(0.4, margin) * 0.6) * near * (0.15 + 0.85 * timing * timing) * 1.4));
       if (this.rng() < p) { this._swat(o, shooter, { ...b.pos }, HOOPS.find(h => h.side === sh.hoopSide) || this.targetHoop(shooter)); return; }
     }
+  }
+
+  /** Pass to a teammate: the one most in the direction you push (or face), favoring open players and clear lanes. */
+  _pass(a, cmd) {
+    const mates = this.actors.filter(x => x !== a && x.team === a.team);
+    if (!mates.length) { this.emit('passNone', { actorId: a.id }); return; }
+    const opps = this.actors.filter(x => x.team !== a.team);
+    let dx = cmd.moveX, dz = cmd.moveZ;
+    if (len2(dx, dz) < 0.2) { dx = Math.sin(a.facing); dz = Math.cos(a.facing); }
+    const dl = len2(dx, dz) || 1; dx /= dl; dz /= dl;
+    // a numbered pass (1-4) goes straight to that teammate
+    let best = cmd.passTo != null ? mates.find(m => m.id === cmd.passTo) || null : null, bestS = -Infinity;
+    if (!best) for (const m of mates) {
+      const ox = m.pos.x - a.pos.x, oz = m.pos.z - a.pos.z, d = len2(ox, oz) || 1;
+      const align = (ox * dx + oz * dz) / d;
+      const open = Math.min(4, ...opps.map(o => len2(o.pos.x - m.pos.x, o.pos.z - m.pos.z)));
+      let lane = 0;
+      for (const o of opps) { // defenders sitting in the passing lane
+        const t = Math.max(0, Math.min(1, ((o.pos.x - a.pos.x) * ox + (o.pos.z - a.pos.z) * oz) / (d * d)));
+        if (len2(a.pos.x + ox * t - o.pos.x, a.pos.z + oz * t - o.pos.z) < 0.75 && t > 0.1 && t < 0.95) lane++;
+      }
+      const sc = align * 1.8 + open * 0.35 - d * 0.04 - lane * 0.9;
+      if (sc > bestS) { bestS = sc; best = m; }
+    }
+    const at = a.data.attributes, acc = (at.passAccuracy ?? 60);
+    const b = this.ball, H = a.prof.heightM;
+    const ox = best.pos.x - a.pos.x, oz = best.pos.z - a.pos.z, d = len2(ox, oz) || 1;
+    const speed = 8 + acc * 0.045 + Math.min(4, d * 0.25);   // crisper passes from better passers, harder on long ones
+    let T = Math.max(0.12, d / speed);
+    // someone in the lane? throw it over him (a lob that peaks above a defender's reach)
+    const inLane = opps.some(o => { const t = ((o.pos.x - a.pos.x) * ox + (o.pos.z - a.pos.z) * oz) / (d * d); return t > 0.05 && t < 0.9 && len2(a.pos.x + ox * t - o.pos.x, a.pos.z + oz * t - o.pos.z) < 0.9; });
+    if (inLane) { const fy0 = a.pos.y + H * 0.66, need = 3.3 - fy0; while (T < 1.6) { const vy0 = (H * 0.62 - H * 0.66 + 0.5 * GRAVITY * T * T) / T; if (vy0 * vy0 / (2 * GRAVITY) >= need) break; T += 0.05; } }
+    const err = (100 - acc) * 0.006 * (0.5 + this.rng());     // a little off-target for weak passers
+    const ea = this.rng() * Math.PI * 2;
+    const tx = best.pos.x + best.vel.x * T * 0.8 + Math.cos(ea) * err, tz = best.pos.z + best.vel.z * T * 0.8 + Math.sin(ea) * err;
+    const ty = best.pos.y + best.prof.heightM * 0.62;
+    a.facing = Math.atan2(ox, oz);
+    const from = { x: a.pos.x + Math.sin(a.facing) * 0.35, y: a.pos.y + H * 0.66, z: a.pos.z + Math.cos(a.facing) * 0.35 };
+    b.heldBy = null; a.hasBall = false; a.held = false; a.posting = false;
+    b.pos = from;
+    b.vel = { x: (tx - from.x) / T, y: (ty - from.y + 0.5 * GRAVITY * T * T) / T, z: (tz - from.z) / T };
+    b.spin = { x: 0, y: 0, z: 0 };
+    b.shot = null; b.dead = false;
+    b.pass = { by: a.id, to: best.id, team: a.team, t0: this.time };
+    b.lastTouchTeam = a.team; b.noPickupUntil = this.time + 0.05;
+    a.action = { type: 'pass', t: 0, dur: 0.3, released: true, to: best.id };
+    this.emit('pass', { actorId: a.id, to: best.id });
+  }
+
+  /** Pump fake: shot pressed and let go before leaving the floor. You pick up your dribble; close defenders may bite. */
+  _pumpFake(a) {
+    a.action = { type: 'pumpfake', t: 0, dur: 0.32, released: false, lockFeet: true };
+    a.held = true; a.heldSpot = { x: a.pos.x, z: a.pos.z };
+    this.emit('pumpfake', { actorId: a.id });
+    const at = a.data.attributes, shooter = Math.max(at.midRange ?? 60, at.threePoint ?? 60);
+    for (const o of this.actors) {
+      if (o.team === a.team || !o.onGround || o.stumble) continue;
+      const d = len2(o.pos.x - a.pos.x, o.pos.z - a.pos.z);
+      if (d > 2.2) continue;
+      const p = Math.max(0.05, Math.min(0.6, 0.2 + (shooter - (o.data.attributes.perimeterDefense ?? 60)) * 0.004 + (o.vel && len2(o.vel.x, o.vel.z) > 2 ? 0.12 : 0)));
+      if (this.rng() < p) {
+        o.vel.y = Math.sqrt(2 * GRAVITY * o.prof.maxJump * 0.8); o.onGround = false; o.vel.x *= 0.4; o.vel.z *= 0.4;
+        o.bitUntil = this.time + 2 * Math.sqrt(2 * o.prof.maxJump * 0.8 / GRAVITY) + 0.2;
+        this.emit('bite', { actorId: a.id, victim: o.id });
+      }
+    }
+  }
+
+  // ---------------- networking: the host sends this, other players draw it ----------------
+  /** Compact state for the wire (everything the renderer and HUD need, nothing more). */
+  netState(withStats = true) {
+    const r = (v) => Math.round(v * 1000) / 1000;
+    const act = (x) => x && { type: x.type, t: r(x.t), dur: x.dur, move: x.move, kind: x.kind, released: x.released, startHand: x.startHand, switched: x.switched,
+      spinDir: x.spinDir, euroSide: x.euroSide, pkg: x.pkg, tApex: x.tApex, fill: x.fill != null ? r(x.fill) : undefined, meter: x.meter, startFacing: x.startFacing };
+    return {
+      t: r(this.time),
+      a: this.actors.map(x => [r(x.pos.x), r(x.pos.y), r(x.pos.z), r(x.vel.x), r(x.vel.y), r(x.vel.z), r(x.facing), (x.hasBall ? 1 : 0) | (x.onGround ? 2 : 0) | (x.defending ? 4 : 0) | (x.posting ? 8 : 0) | (x.held ? 16 : 0),
+        r(x.stumble || 0), r(x.reachT || 0), x.dribbleHand, r(x.dribblePhase), r(x.energy), act(x.action), withStats ? x.stats : 0]),
+      b: [r(this.ball.pos.x), r(this.ball.pos.y), r(this.ball.pos.z), r(this.ball.rot.x), r(this.ball.rot.z), this.ball.heldBy, r(this.ball.vel.x), r(this.ball.vel.y), r(this.ball.vel.z)],
+    };
+  }
+  /** Apply a received state (client side: no physics, just positions for drawing). */
+  applyNetState(st) {
+    this.time = st.t;
+    st.a.forEach((v, i) => {
+      const x = this.actors[i]; if (!x) return;
+      x.pos = { x: v[0], y: v[1], z: v[2] }; x.vel = { x: v[3], y: v[4], z: v[5] }; x.facing = v[6];
+      x.hasBall = !!(v[7] & 1); x.onGround = !!(v[7] & 2); x.defending = !!(v[7] & 4); x.posting = !!(v[7] & 8); x.held = !!(v[7] & 16);
+      x.stumble = v[8]; x.reachT = v[9]; x.dribbleHand = v[10]; x.dribblePhase = v[11]; x.energy = v[12]; x.action = v[13] || null; if (v[14]) x.stats = v[14];
+    });
+    const b = this.ball;
+    b.pos = { x: st.b[0], y: st.b[1], z: st.b[2] }; b.rot = { x: st.b[3], y: 0, z: st.b[4] }; b.heldBy = st.b[5]; b.vel = { x: st.b[6] || 0, y: st.b[7] || 0, z: st.b[8] || 0 };
   }
 
   /** Put an actor somewhere with the ball (check ball / inbounds). */

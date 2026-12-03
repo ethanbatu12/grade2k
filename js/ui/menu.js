@@ -8,11 +8,11 @@ import { playerCard, esc, bindNav } from './common.js';
 
 const ITEMS = [
   { label: 'Play Now',              nav: '#/play' },
+  { label: 'Play Online',           nav: '#/online' },
   { label: 'MyPLAYER',              nav: '#/myplayer' },
   { label: 'Profile & Level',       nav: '#/profile' },
   { label: 'Player Database',       nav: '#/db' },
   { label: 'Create a Player',       nav: '#/create' },
-  { label: 'Teams',                 soon: 'Coming in Stage 2' },
   { label: 'Stats & Leaderboards',  nav: '#/stats' },
   { label: 'Global Leaderboards',   nav: '#/global', online: true },
   { label: 'Mixamo Animations',     nav: '#/mixamo' },

@@ -2,6 +2,7 @@ import { ATTRIBUTES, ATTR_GROUPS, POSITIONS, POSITION_NAMES, TEMPLATES, calcOver
 import { ARCHETYPES, rankArchetypes, getArchetype } from '../data/archetypes.js';
 import { getBadges } from '../data/badges.js';
 import { newPlayer, getPlayer, savePlayer, deletePlayer, duplicatePlayer, fmtHeight, displayName, getMyPlayerId, setMyPlayerId, getPlayers } from '../store.js';
+import { ratingsLocked } from '../cloud/sync.js';
 import { playerCard, topbar, bindNav, esc, $, $$, confirmModal, toast, ovrColor, badgeChip } from './common.js';
 
 const SKINS = ['#f6d7c3', '#f1c27d', '#e0ac69', '#c68642', '#8d5524', '#5c3a21', '#3b2416'];
@@ -20,6 +21,9 @@ export function renderCreator(app, id) {
   }
   const p = editing ? structuredClone(existing) : newPlayer();
   if (!editing) p.number = Math.floor(Math.random() * 99) + 1;
+  // signed in as anyone but the admin: ratings (and an existing player's position) are set by the admin only
+  const locked = ratingsLocked();
+  if (locked && !editing) for (const k of Object.keys(p.attributes)) p.attributes[k] = 60;
   const initial = JSON.stringify(p);
   const dirty = () => JSON.stringify(p) !== initial;
   window.__leaveGuard = async () => !dirty() || confirmModal('Leave without saving?', 'Your changes to this player will be lost.', 'Leave');
@@ -62,7 +66,7 @@ export function renderCreator(app, id) {
             <div class="field"><label for="f-num">Jersey #</label><input class="input" id="f-num" type="number" min="0" max="99" value="${esc(p.number)}"></div>
             <div class="field"><label>Dominant hand</label>${seg('hand', ['Right', 'Left'], p.hand)}</div>
           </div>
-          <div class="field" style="margin-top:12px"><label>Position</label>${seg('position', POSITIONS, p.position)}</div>
+          <div class="field" style="margin-top:12px"><label>Position${locked && editing ? ' <span class="muted">(set by the admin)</span>' : ''}</label>${seg('position', POSITIONS, p.position)}</div>
         </section>
 
         <section class="panel">
@@ -102,6 +106,7 @@ export function renderCreator(app, id) {
               <button type="button" class="btn small" id="tpl-apply">Apply template</button>
             </span>
           </h2>
+          ${locked ? '<p class="muted" style="margin-top:-6px;font-size:13px">🔒 Ratings are set by the game\'s admin. New players start at 60 across the board.</p>' : ''}
           <div class="attr-groups">
             ${ATTR_GROUPS.map(g => `
               <div class="attr-group">
@@ -188,8 +193,12 @@ export function renderCreator(app, id) {
   $('#f-acc', app).addEventListener('change', e => { p.appearance.accessory = e.target.value; updateSide(); });
   $('#arch', app).addEventListener('change', e => { p.archetypeOverride = e.target.value; updateSide(); });
 
+  if (locked) {
+    $$('[data-attr], [data-attrn], #tpl, #tpl-apply', app).forEach(el => { el.disabled = true; });
+    if (editing) $$('[data-seg="position"] button', app).forEach(el => { el.disabled = true; });
+  }
   $$('[data-seg]', app).forEach(s => s.addEventListener('click', e => {
-    const b = e.target.closest('button'); if (!b) return;
+    const b = e.target.closest('button'); if (!b || b.disabled) return;
     $$('button', s).forEach(x => x.classList.toggle('on', x === b));
     p[s.dataset.seg] = b.dataset.v;
     updateSide();

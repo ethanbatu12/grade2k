@@ -39,23 +39,23 @@ export class CpuBrain {
 
     if (me.hasBall && this.role === 'defense') return cmd; // practice defender just hands it back
     if (me.hasBall) return this.stayInBounds(this.offense(cmd, opp, hoop, dt));
-    if (holder && holder.team !== me.team) return this.defense(cmd, holder, hoop, dt);
+    if (holder && holder.team !== me.team) return this.defense(cmd, holder, sim.targetHoop(holder), dt);
     return this.chaseBall(cmd, hoop);
   }
 
   /** With the ball, don't drift over a line (that's a turnover in 1v1): steer back toward the court. */
   stayInBounds(cmd) {
-    if (!this.sim.halfCourt) return cmd;
+    const full = !this.sim.halfCourt;
     // look ahead: where will momentum carry us in ~0.35s?
     const v = this.me.vel, m = 1.0;
     const p = { x: this.me.pos.x + v.x * 0.5, z: this.me.pos.z + v.z * 0.5 };
-    const xMax = COURT.halfL - m, zMax = COURT.halfW - m;
+    const xMax = COURT.halfL - m, zMax = COURT.halfW - m, xMin = full ? -xMax : m;
     if (p.x > xMax && cmd.moveX >= 0) cmd.moveX = -0.8;
-    if (p.x < m && cmd.moveX <= 0) cmd.moveX = 0.8;
+    if (p.x < xMin && cmd.moveX <= 0) cmd.moveX = 0.8;
     if (p.z > zMax && cmd.moveZ >= 0) cmd.moveZ = -0.8;
     if (p.z < -zMax && cmd.moveZ <= 0) cmd.moveZ = 0.8;
-    if (cmd.move && (p.x > xMax - 1 || Math.abs(p.z) > zMax - 1)) cmd.move = null; // no dribble moves into the line
-    if (p.x > xMax || p.x < m || Math.abs(p.z) > zMax) cmd.sprint = false;
+    if (cmd.move && (p.x > xMax - 1 || p.x < xMin + 1 || Math.abs(p.z) > zMax - 1)) cmd.move = null; // no dribble moves into the line
+    if (p.x > xMax || p.x < xMin || Math.abs(p.z) > zMax) cmd.sprint = false;
     return cmd;
   }
 
@@ -239,7 +239,7 @@ export class CpuBrain {
     const lead = b.pos.y > 1.5 ? 0.35 : 0.15;
     let px = b.pos.x + b.vel.x * lead, pz = b.pos.z + b.vel.z * lead;
     // 1v1: don't chase it out of bounds — grabbing it over the line is a turnover
-    if (this.sim.halfCourt) { const m = 0.35; px = Math.max(m, Math.min(COURT.halfL - m, px)); pz = Math.max(-COURT.halfW + m, Math.min(COURT.halfW - m, pz)); }
+    { const m = 0.35, lo = this.sim.halfCourt ? m : -COURT.halfL + m; px = Math.max(lo, Math.min(COURT.halfL - m, px)); pz = Math.max(-COURT.halfW + m, Math.min(COURT.halfW - m, pz)); }
     const dist = this.move(cmd, px, pz, true, 0.05);
     const reach = me.prof.reach;
     if (dist < 1.0 && b.pos.y > reach - 0.1 && b.pos.y < reach + me.prof.maxJump && b.vel.y < 1 && me.onGround) cmd.jump = true;

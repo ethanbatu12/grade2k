@@ -4,7 +4,8 @@
 //   #/admin         — admin dashboard (only for accounts listed in public.admins)
 //   #/reset-password — set a new password after clicking the email link
 import { topbar, bindNav, esc, $, toast, ovrColor } from './common.js';
-import { isConfigured, getMode, leaderboard, searchPlayers, playerCard, recentGames, globalTotals, isAdmin, adminAccounts, playersOf, setNewPassword } from '../cloud/cloud.js';
+import { isConfigured, getMode, leaderboard, searchPlayers, playerCard, recentGames, globalTotals, isAdmin, adminAccounts, playersOf, setNewPassword, adminUpdatePlayer } from '../cloud/cloud.js';
+import { ATTRIBUTES, POSITIONS, calcOverall } from '../data/attributes.js';
 
 const pct = (m, a) => (a ? `${((m / a) * 100).toFixed(1)}%` : '—');
 const ppg = (r) => (r.games + r.sessions ? (r.pts / (r.games + r.sessions)).toFixed(1) : '0.0');
@@ -145,7 +146,8 @@ export async function renderAdmin(app) {
       cell.innerHTML = '<span class="muted">Loading…</span>';
       try {
         const ps = await playersOf(b.dataset.u);
-        cell.innerHTML = ps.length ? ps.map(p => `<a href="#/player/${esc(p.id)}">${nameOf(p)}</a> <span class="muted">${p.overall} OVR · ${p.games + p.sessions} GP · ${p.pts} PTS · ${p.wins}-${p.losses}</span>`).join('<br>') : '<span class="muted">No players.</span>';
+        cell.innerHTML = ps.length ? ps.map(p => `<a href="#/player/${esc(p.id)}">${nameOf(p)}</a> <span class="muted">${p.overall} OVR · ${p.games + p.sessions} GP · ${p.pts} PTS · ${p.wins}-${p.losses}</span> <button class="btn small" data-rate="${esc(p.id)}">Edit ratings</button>`).join('<br>') : '<span class="muted">No players.</span>';
+        cell.querySelectorAll('[data-rate]').forEach(btn => btn.onclick = () => editRatings(ps.find(x => x.id === btn.dataset.rate), () => { row.hidden = true; b.click(); }));
       } catch (e) { cell.textContent = e.message; }
     });
   } catch (e) { $('#body', app).innerHTML = failBox(e); }
@@ -165,5 +167,36 @@ export function renderResetPassword(app) {
     const msg = $('#msg', app);
     try { await setNewPassword($('#pw', app).value); toast('Password updated'); location.hash = '#/'; }
     catch (err) { msg.textContent = err.message; msg.className = 'login-msg err'; }
+  };
+}
+
+/** Admin: change any player's ratings and position. The server rejects this for anyone who isn't an admin. */
+function editRatings(p, onSaved) {
+  const root = document.getElementById('modal-root');
+  const attrs = { ...(p.attributes || {}) };
+  let pos = p.position;
+  root.innerHTML = `
+    <div class="modal-bg"><div class="panel modal" style="max-width:640px;width:min(640px,94vw);max-height:88vh;overflow:auto">
+      <h2 style="margin-top:0">Ratings · ${nameOf(p)} <span id="ovr" style="color:${ovrColor(p.overall)}">${p.overall}</span> OVR</h2>
+      <div class="seg" id="pos" style="margin-bottom:10px">${POSITIONS.map(x => `<button type="button" data-v="${x}" class="${x === pos ? 'on' : ''}">${x}</button>`).join('')}</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px 18px">
+        ${ATTRIBUTES.map(a => `<label style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:14px">${esc(a.label)}
+          <input class="input" type="number" min="1" max="99" value="${attrs[a.key] ?? 60}" data-k="${a.key}" style="width:78px"></label>`).join('')}
+      </div>
+      <p class="login-msg" id="rmsg"></p>
+      <div class="row" style="display:flex;gap:10px;justify-content:flex-end;margin-top:10px">
+        <button class="btn" data-a="no">Cancel</button><button class="btn primary" data-a="yes">Save ratings</button>
+      </div>
+    </div></div>`;
+  const upd = () => { root.querySelector('#ovr').textContent = calcOverall(attrs, pos); };
+  root.querySelectorAll('[data-k]').forEach(i => i.oninput = () => { attrs[i.dataset.k] = Math.max(1, Math.min(99, parseInt(i.value, 10) || 1)); upd(); });
+  root.querySelector('#pos').onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b) return; pos = b.dataset.v; root.querySelectorAll('#pos button').forEach(x => x.classList.toggle('on', x === b)); upd(); };
+  root.querySelector('[data-a=no]').onclick = () => { root.innerHTML = ''; };
+  root.querySelector('[data-a=yes]').onclick = async () => {
+    const msg = root.querySelector('#rmsg');
+    try {
+      const r = await adminUpdatePlayer(p.id, attrs, pos);
+      root.innerHTML = ''; toast(`Saved — ${r.overall} OVR`); onSaved?.();
+    } catch (e) { msg.textContent = e.message; msg.className = 'login-msg err'; }
   };
 }

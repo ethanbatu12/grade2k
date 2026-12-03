@@ -536,7 +536,7 @@ function readMatchConfig() {
 }
 
 /** A generated CPU opponent whose ratings scale with difficulty. */
-function makeCpuPlayer(diff) {
+export function makeCpuPlayer(diff) {
   const lvl = { rookie: 52, pro: 66, allstar: 78, hof: 88 }[diff] ?? 66;
   const styles = ['Shooter', 'Slasher', 'Playmaker', 'Defender', 'Big Man'];
   const style = styles[Math.floor(Math.random() * styles.length)];

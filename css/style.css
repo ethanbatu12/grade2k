@@ -328,3 +328,27 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .pause-controls summary { cursor: pointer; font-weight: 700; }
 .pause-controls .r { display: flex; justify-content: space-between; gap: 18px; }
 .controls { max-height: calc(100vh - 140px); overflow: auto; }
+
+/* ---------- online / team games ---------- */
+.mode-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.mode-card { background: var(--panel2, rgba(255,255,255,.04)); border: 1px solid var(--line); border-radius: 12px; padding: 14px; text-align: left; color: inherit; cursor: pointer; display: flex; flex-direction: column; gap: 4px; }
+.mode-card b { font-family: var(--display); font-size: 28px; }
+.mode-card small { color: var(--muted); }
+.mode-card.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
+.room-code { font-family: var(--display); font-size: 40px; font-weight: 900; letter-spacing: 4px; color: var(--accent); }
+.lobby-team h2 { display: flex; justify-content: space-between; align-items: baseline; }
+.lobby-player { display: flex; gap: 10px; align-items: center; padding: 10px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 8px; }
+.lobby-player.me { border-color: var(--accent); }
+.lobby-player.empty { color: var(--muted); justify-content: center; border-style: dashed; }
+.lobby-player .sw { width: 28px; height: 28px; border-radius: 50%; flex: none; }
+.name-tags { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.ntag { position: absolute; left: 0; top: 0; font: 700 12px/1 var(--body); padding: 3px 7px; border-radius: 6px; background: rgba(5,9,18,.7); color: #fff; white-space: nowrap; border-bottom: 2px solid #60a5fa; }
+.ntag.t1 { border-bottom-color: #f87171; }
+.ntag.ball { background: rgba(255,154,60,.9); color: #160800; }
+.box-wrap { text-align: left; max-height: 46vh; overflow: auto; }
+.box-team { display: flex; justify-content: space-between; font-family: var(--display); font-size: 20px; margin: 10px 0 4px; }
+table.box { font-size: 12px; }
+table.box td, table.box th { padding: 5px 6px; }
+table.box tr.mine td { background: rgba(255,154,60,.12); }
+.gameover .panel { max-width: min(880px, 94vw); }
+.ntag .pnum { display: inline-block; min-width: 16px; margin-right: 5px; padding: 1px 4px; border-radius: 4px; background: #fbbf24; color: #160800; text-align: center; font-weight: 800; }

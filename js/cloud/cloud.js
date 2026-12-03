@@ -164,6 +164,29 @@ export async function isAdmin() {
   try { const c = await getClient(); const { data, error } = await c.rpc('is_admin'); return !error && data === true; }
   catch { return false; }
 }
+/** Admin: set any player's ratings/position (the server only allows this for admins). */
+export async function adminUpdatePlayer(id, attributes, position) {
+  const c = await getClient();
+  const rows = ensure(await c.from('players').update({ attributes, position }).eq('id', id).select('id,overall'));
+  if (!rows?.length) throw new Error('Not allowed (admins only)');
+  return rows[0];
+}
+/** The official ratings of my players (what the server has). */
+export async function myOfficialRatings(userId) {
+  const c = await getClient();
+  return ensure(await c.from('players').select('id,attributes,position').eq('user_id', userId)) || [];
+}
+// ---------------- online matches (server-checked) ----------------
+/** Tell the server I'm playing in this online match (so the host's result can count for me). */
+export async function joinOnlineMatch(matchKey, playerId, team) {
+  const c = await getClient();
+  ensure(await c.rpc('join_online_match', { p_key: matchKey, p_player: playerId, p_team: team }));
+}
+/** Host: send the final result; the server checks it and updates everyone's career stats + leaderboards. */
+export async function recordOnlineMatch(payload) {
+  const c = await getClient();
+  return ensure(await c.rpc('record_online_match', { p: payload }));
+}
 export async function adminAccounts() {
   const c = await getClient();
   return ensure(await c.rpc('admin_accounts')) || [];

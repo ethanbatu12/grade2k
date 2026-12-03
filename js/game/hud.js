@@ -21,12 +21,15 @@ function controlsRows(k) {
     r('Behind the back', k('btb')),
     r('Between the legs', k('btl')),
     r('Defensive stance / slide', k('defend')),
+    r('Pass to teammate #1 / #2 / #3 / #4 (number over their head)', '<kbd>1</kbd>–<kbd>4</kbd>'),
+    r('Quick pass (to the teammate you point at)', k('freeThrow')),
+    r('Pump fake: quick tap of Shoot', k('shoot')),
     r('Steal (on defense)', k('steal')),
     r('Post up (hold, with the ball near the rim)', k('steal')),
     r('…then hook / drop step / spin / shimmy / fade', `${k('shoot')} ${k('cross')} ${k('spin')} ${k('hesi')} ${k('stepback')}`),
     r('Shift lock on/off', k('shiftLock')),
     r('Camera', k('camera')),
-    r('Free-throw line (practice)', k('freeThrow')),
+    r('Free-throw line (Shootaround practice)', k('freeThrow')),
     r('Check ball (1v1)', k('shoot')),
     r('Pause', '<kbd>Esc</kbd>'),
   ].join('');
@@ -43,7 +46,7 @@ export class Hud {
     el.className = 'hud';
     el.innerHTML = `
       <div class="hud-player">${avatarHtml(player)}<div><b>${esc(displayName(player))}</b><small>#${esc(player.number)} · ${esc(player.position)} · ${calcOverall(player.attributes, player.position)} OVR <span class="hud-lv" id="hud-lv">Lv 1</span></small><div class="energy" title="Sprint energy"><i></i></div><div class="energy xp" title="XP to next level"><i id="hud-xp" style="background:linear-gradient(90deg,#ff9a3c,#ffd166)"></i></div></div></div>
-      <div class="hud-match ${mode === '1v1' ? '' : 'hidden'}">
+      <div class="hud-match ${['shootaround', 'defender'].includes(mode) ? 'hidden' : ''}">
         <div class="side you"><small data-m="you">YOU</small><b data-m="s0">0</b></div>
         <div class="mid"><small data-m="to">TO 21</small><b data-m="clock">24</b><small>SHOT CLOCK</small></div>
         <div class="side them"><small data-m="them">CPU</small><b data-m="s1">0</b></div>
@@ -59,7 +62,7 @@ export class Hud {
           <button class="btn" data-h="quit">Main menu</button>
         </div>
       </div></div>
-      <div class="hud-score ${mode === '1v1' ? 'hidden' : ''}">
+      <div class="hud-score ${['shootaround', 'defender'].includes(mode) ? '' : 'hidden'}">
         <div class="pts"><b data-s="pts">0</b><small>Points</small></div>
         <div><b data-s="fg">0/0</b><small>FG</small></div>
         <div><b data-s="tp">0/0</b><small>3PT</small></div>
@@ -77,7 +80,7 @@ export class Hud {
       </div>
       <div class="shiftlock hidden"><span class="cross"></span></div>
       <div class="sl-pill" title="Shift lock">Shift Lock <b>OFF</b> <kbd>${esc(keyLabel(kb.shiftLock))}</kbd></div>
-      <div class="hud-hint">${mode === '1v1' ? '1v1 vs CPU · 2s and 3s · make it take it, check it up top · stepping out = turnover · take it back after a stop · win by 2' : mode === 'defender' ? 'Shootaround with a CPU defender' : 'Shootaround · walk over a loose ball to pick it up'}</div>
+      <div class="hud-hint">${handlers.hint || (mode === '1v1' ? '1v1 vs CPU · 2s and 3s · make it take it, check it up top · stepping out = turnover · take it back after a stop · win by 2' : mode === 'defender' ? 'Shootaround with a CPU defender' : 'Shootaround · walk over a loose ball to pick it up')}</div>
       <div class="pause hidden">
         <div class="panel">
           <h2>Paused</h2>
@@ -120,7 +123,7 @@ export class Hud {
   updateMatch(m) {
     const set = (k, v) => { const n = this.$(`[data-m="${k}"]`); if (n.textContent !== String(v)) n.textContent = v; };
     set('you', m.you.toUpperCase()); set('them', m.them.toUpperCase());
-    set('s0', m.score[0]); set('s1', m.score[1]); set('to', `FIRST TO ${m.to}${m.winBy2 ? ' · WIN BY 2' : ''}`);
+    set('s0', m.score[0]); set('s1', m.score[1]); set('to', m.label || `FIRST TO ${m.to}${m.winBy2 ? ' · WIN BY 2' : ''}`);
     set('clock', Math.max(0, Math.ceil(m.clock)));
     this.$('.hud-match .you').classList.toggle('poss', m.possession === 0);
     this.$('.hud-match .them').classList.toggle('poss', m.possession === 1);
@@ -130,8 +133,10 @@ export class Hud {
     const el = this.$('.gameover');
     el.querySelector('[data-g="title"]').textContent = g.won ? `${g.you} wins!` : `${g.them} wins`;
     el.querySelector('[data-g="score"]').textContent = `${g.score[0]} – ${g.score[1]}`;
-    el.querySelector('[data-g="line"]').textContent = g.line;
-    el.querySelector('[data-g="xp"]').textContent = `+${g.xp} XP for ${g.won ? 'the win' : 'playing'}`;
+    if (g.html) el.querySelector('[data-g="line"]').innerHTML = g.html; else el.querySelector('[data-g="line"]').textContent = g.line;
+    el.querySelector('[data-g="xp"]').textContent = g.xp != null ? `+${g.xp} XP for ${g.won ? 'the win' : 'playing'}` : (g.note || '');
+    if (g.restartLabel) el.querySelector('[data-h="restart"]').textContent = g.restartLabel;
+    el.querySelector('[data-h="restart"]').hidden = !!g.noRestart;
     el.classList.remove('hidden');
   }
   hideGameOver() { this.$('.gameover').classList.add('hidden'); }
