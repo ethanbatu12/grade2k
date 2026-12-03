@@ -1,4 +1,4 @@
-import { getPlayers, getPlayer, getMyPlayerId, getProfile } from '../store.js';
+import { getPlayers, getPlayer, getMyPlayerId, getProfile, getProg } from '../store.js';
 import { levelFromXp, rankFor } from '../data/levels.js';
 import { getMode, isConfigured, isAdmin } from '../cloud/cloud.js';
 import { onSyncStatus } from '../cloud/sync.js';
@@ -23,7 +23,7 @@ export async function renderMenu(app) {
   const me = getMyPlayer();
   const count = getPlayers().length;
   const prof = getProfile();
-  const lv = levelFromXp(prof.xp);
+  const lv = levelFromXp(me ? getProg(me.id).xp : 0); // your MyPLAYER's level
   const online = getMode() === 'cloud';
   app.innerHTML = `
   <button class="acct" data-nav="#/profile" title="Your profile">

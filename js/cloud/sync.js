@@ -4,7 +4,7 @@
 //  - your display name → public `profiles`
 // Game results are NOT synced from here: they go through record_game() on the server (see game.js).
 import { loadSave, storeSave, publishPlayers, unpublishPlayers, myPublishedIds, setDisplayName, getMyProfileRow } from './cloud.js';
-import { setNamespace, getSaveBlob, applySaveBlob, onChange, peekSave, hasLocalData, getPlayers, getProfile } from '../store.js';
+import { setNamespace, getSaveBlob, applySaveBlob, onChange, peekSave, hasLocalData, getPlayers, getProfile, playerLevel } from '../store.js';
 import { getArchetype } from '../data/archetypes.js';
 import { getBadges } from '../data/badges.js';
 
@@ -50,6 +50,12 @@ export function mergeSaves(a = {}, b = {}) {
     createdAt: Math.min(pa.createdAt || Infinity, pb.createdAt || Infinity, Date.now()),
     sessions,
     achievements: { ...(pb.achievements || {}), ...(pa.achievements || {}) },
+    // per-player levels: keep the copy with more XP (ties: the newer one)
+    prog: Object.fromEntries([...new Set([...Object.keys(pa.prog || {}), ...Object.keys(pb.prog || {})])].map(id => {
+      const x = pa.prog?.[id], y = pb.prog?.[id];
+      if (!x || !y) return [id, x || y];
+      return [id, (x.xp || 0) > (y.xp || 0) || ((x.xp || 0) === (y.xp || 0) && (x.updatedAt || 0) >= (y.updatedAt || 0)) ? x : y];
+    })),
     updatedAt: Math.max(pa.updatedAt || 0, pb.updatedAt || 0),
   };
   const ids = new Set(players.map(p => p.id));
@@ -69,6 +75,7 @@ export function publicRow(p) {
     hand: p.hand === 'Left' ? 'Left' : 'Right', archetype: getArchetype(rest).name,
     attributes: p.attributes, appearance: { ...(p.appearance || {}) },
     badges: getBadges(rest).map(b => ({ id: b.badge.id, name: b.badge.name, tier: b.tier.id })),
+    level: Math.max(1, Math.min(99, playerLevel(p.id) | 0)),
   };
 }
 
@@ -94,10 +101,12 @@ async function upload() {
 
 async function publishChanges() {
   const players = getPlayers();
-  const changed = players.filter(p => published.get(p.id) !== (p.updatedAt || 0));
+  // republish a player when they're edited or level up
+  const sig = (p) => `${p.updatedAt || 0}:${playerLevel(p.id)}`;
+  const changed = players.filter(p => published.get(p.id) !== sig(p));
   if (changed.length) {
     await publishPlayers(changed.map(publicRow));
-    changed.forEach(p => published.set(p.id, p.updatedAt || 0));
+    changed.forEach(p => published.set(p.id, sig(p)));
   }
   const local = new Set(players.map(p => p.id));
   const gone = [...published.keys()].filter(id => !local.has(id));
@@ -133,10 +142,21 @@ export async function startSync(u, { askImport } = {}) {
   } catch (e) { console.warn('Cloud load failed — using this device\'s copy', e); setStatus('error'); }
   published = new Map(ids.map(id => [id, -1])); // -1 = "online, but republish once to be safe"
   let local = getSaveBlob();
-  if (!remote && !hasLocalData() && askImport) {
-    const guest = peekSave(null);
-    if ((guest.players || []).length || (guest.profile?.xp || 0) > 0) {
-      if (await askImport(guest.players.length)) local = mergeSaves(local, guest);
+  if (askImport) {
+    // players made on this computer as a guest (or under an older account) that this account doesn't have yet
+    const have = new Set([...(local.players || []), ...(remote?.players || [])].map(p => p.id));
+    const declinedKey = `grade2k.importDeclined.${u.id}`;
+    let declined = [];
+    try { declined = JSON.parse(localStorage.getItem(declinedKey) || '[]'); } catch {}
+    const sources = [peekSave(null), ...Object.keys(localStorage)
+      .map(k => k.match(/^grade2k\.u_(.+)\.players\.v1$/)).filter(m => m && m[1] !== u.id).map(m => peekSave(m[1]))];
+    let other = {};
+    for (const src of sources) other = mergeSaves(other, src);
+    const fresh = (other.players || []).filter(p => !have.has(p.id) && !declined.includes(p.id));
+    setNamespace(u.id);
+    if (fresh.length) {
+      if (await askImport(fresh.length)) local = mergeSaves(local, other);
+      else localStorage.setItem(declinedKey, JSON.stringify([...declined, ...fresh.map(p => p.id)]));
     }
   }
   const merged = remote ? mergeSaves(local, remote) : local;

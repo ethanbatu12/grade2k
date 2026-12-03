@@ -100,10 +100,15 @@ export async function getMyProfileRow(userId) {
   return ensure(await c.from('profiles').select('*').eq('id', userId).maybeSingle());
 }
 /** Public copy of a player build (no photo — photos stay private). */
+let noLevelColumn = false;
 export async function publishPlayers(rows) {
   if (!rows.length) return;
   const c = await getClient();
-  ensure(await c.from('players').upsert(rows));
+  if (noLevelColumn) rows = rows.map(({ level, ...r }) => r);
+  const res = await c.from('players').upsert(rows);
+  // the 'level' column needs supabase/player-levels.sql; until it's run, save players without it
+  if (res.error && /level/i.test(res.error.message || '') && !noLevelColumn) { noLevelColumn = true; return publishPlayers(rows); }
+  ensure(res);
 }
 export async function unpublishPlayers(ids) {
   if (!ids.length) return;

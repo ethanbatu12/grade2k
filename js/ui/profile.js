@@ -1,5 +1,5 @@
 // Profile: account, level + XP, jump-shot form, lifetime stats, achievements and recent sessions.
-import { getProfile, saveProfile, lifetimeTotals, getPlayer, getMyPlayerId, setNamespace, displayName } from '../store.js';
+import { getProfile, saveProfile, lifetimeTotals, getPlayer, getPlayers, getMyPlayerId, setNamespace, displayName, getProg, saveProg } from '../store.js';
 import { levelFromXp, rankFor, xpForLevel, ACHIEVEMENTS, FORMS, activeForm, XP, FORM_SKILLS, formPoints, LAYUP_PACKAGES, DUNK_PACKAGES, meetsReq, activePackages } from '../data/levels.js';
 import { getMode, setMode, signOut, currentUser, isConfigured } from '../cloud/cloud.js';
 import { stopSync, onSyncStatus, flush } from '../cloud/sync.js';
@@ -14,16 +14,21 @@ export async function renderProfile(app) {
   let email = '';
   if (online) { try { email = (await currentUser())?.email || ''; } catch {} }
 
+  // levels, forms and packages belong to each player — pick which one you're looking at
+  const players = getPlayers();
+  let sel = (getMyPlayerId() && getPlayer(getMyPlayerId()) ? getMyPlayerId() : players[0]?.id) || null;
   const draw = () => {
     const prof = getProfile();
-    const lv = levelFromXp(prof.xp);
+    const me = sel ? getPlayer(sel) : null;
+    const g = sel ? getProg(sel) : { xp: 0, formUpgrades: {} };   // this player's progression
+    const lv = levelFromXp(g.xp);
     const rank = rankFor(lv.level);
     const t = lifetimeTotals();
-    const me = getMyPlayerId() ? getPlayer(getMyPlayerId()) : null;
-    const form = activeForm(prof);
+    const form = activeForm(g);
     const nextForm = FORMS.find(f => f.level > lv.level);
-    const pts = formPoints(prof);
-    const pkgs = activePackages(prof, me?.attributes);
+    const pts = formPoints(g);
+    const pkgs = activePackages(g, me?.attributes);
+    const upd = (fn) => { if (!sel) { toast('Create a player first'); return; } const x = getProg(sel); fn(x); saveProg(sel, x); draw(); };
     app.innerHTML = `
     <div class="screen">
       ${topbar('Profile', online ? '<span class="muted" style="font-size:13px"><span class="sync-dot" id="sync-dot"></span> <span id="sync-txt"></span></span>' : '')}
@@ -46,13 +51,21 @@ export async function renderProfile(app) {
         </div>
       </section>
 
+      <section class="panel" style="margin-top:18px">
+        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+          <b style="font-family:var(--display);text-transform:uppercase;font-size:18px">Player</b>
+          ${players.length ? `<select class="input" id="pick" style="max-width:320px">${players.map(p => `<option value="${esc(p.id)}" ${p.id === sel ? 'selected' : ''}>${esc(displayName(p))} · Lv ${levelFromXp(getProg(p.id).xp).level}</option>`).join('')}</select>` : '<span class="muted">No players yet — create one to start leveling.</span>'}
+          <span class="muted" style="font-size:13px">Every player levels up on their own and unlocks their own jump shot.</span>
+        </div>
+      </section>
+
       <div class="two-col" style="margin-top:18px">
         <section class="panel">
-          <h2>Level</h2>
+          <h2>${me ? `${esc(displayName(me))}'s level` : 'Level'}</h2>
           <div style="display:flex;align-items:flex-end;gap:16px;margin-bottom:12px">
             <div class="lvl-big" style="color:${rank.color}">${lv.level}</div>
             <div><div style="font-family:var(--display);font-size:24px;font-weight:800;color:${rank.color};text-transform:uppercase">${rank.name}</div>
-            <div class="muted" style="font-size:13px">${n(prof.xp)} XP total</div></div>
+            <div class="muted" style="font-size:13px">${n(g.xp)} XP total</div></div>
           </div>
           <div class="xpbar"><i style="width:${(lv.progress * 100).toFixed(1)}%"></i></div>
           <p class="muted" style="font-size:13px;margin:8px 0 14px">${lv.level >= 99 ? 'Max level!' : `${n(lv.need - lv.into)} XP to level ${lv.level + 1}`}</p>
@@ -67,7 +80,7 @@ export async function renderProfile(app) {
 
         <section class="panel">
           <h2>Jump-shot form</h2>
-          <p class="muted" style="font-size:13px;margin-top:-6px">Your form gets better as you level up: right now your green windows are <b>+${((form.levelBonus - 1) * 100).toFixed(1)}%</b> wider from your level alone. Unlock new forms below.</p>
+          <p class="muted" style="font-size:13px;margin-top:-6px">This player's form gets better as they level up: right now their green windows are <b>+${((form.levelBonus - 1) * 100).toFixed(1)}%</b> wider from your level alone. Unlock new forms below.</p>
           <div style="display:flex;flex-direction:column;gap:8px" id="forms">
             ${FORMS.map(f => {
               const locked = lv.level < f.level;
@@ -77,16 +90,16 @@ export async function renderProfile(app) {
               </div>`;
             }).join('')}
           </div>
-          ${nextForm ? `<p class="muted" style="font-size:12px;margin:10px 0 0">Next unlock: <b>${esc(nextForm.name)}</b> at level ${nextForm.level} (${n(xpForLevel(nextForm.level) - prof.xp)} XP away).</p>` : ''}
+          ${nextForm ? `<p class="muted" style="font-size:12px;margin:10px 0 0">Next unlock: <b>${esc(nextForm.name)}</b> at level ${nextForm.level} (${n(xpForLevel(nextForm.level) - g.xp)} XP away).</p>` : ''}
         </section>
       </div>
 
       <div class="two-col" style="margin-top:18px">
         <section class="panel">
           <h2 style="display:flex;justify-content:space-between;align-items:center">Form upgrades <span class="pill" style="background:var(--accent);color:#160800">${pts.left} point${pts.left === 1 ? '' : 's'} to spend</span></h2>
-          <p class="muted" style="font-size:13px;margin-top:-6px">You earn 1 form point every time you level up. Spend them to improve your jump shot.</p>
+          <p class="muted" style="font-size:13px;margin-top:-6px">This player earns 1 form point every time they level up. Spend them to improve their jump shot.</p>
           <div id="skills" style="display:flex;flex-direction:column;gap:10px">
-            ${FORM_SKILLS.map(sk => { const v = (prof.formUpgrades || {})[sk.id] || 0; return `
+            ${FORM_SKILLS.map(sk => { const v = (g.formUpgrades || {})[sk.id] || 0; return `
               <div class="kb-row" style="gap:12px">
                 <div style="flex:1;min-width:0"><b>${esc(sk.name)}</b> <span class="muted" style="font-size:12px">${v}/${sk.max}</span><div class="muted" style="font-size:12px">${esc(sk.desc)}</div>
                   <div class="xpbar" style="height:6px;margin-top:6px"><i style="width:${v / sk.max * 100}%"></i></div></div>
@@ -97,7 +110,7 @@ export async function renderProfile(app) {
         </section>
         <section class="panel">
           <h2>Finishing packages</h2>
-          <p class="muted" style="font-size:13px;margin-top:-6px">Unlock by level. Dunks also need ${me ? `<b>${esc(displayName(me))}</b>'s` : "your MyPLAYER's"} dunk ratings. Flashier = more XP, a little riskier.</p>
+          <p class="muted" style="font-size:13px;margin-top:-6px">Unlocked by this player's level. Dunks also need ${me ? `<b>${esc(displayName(me))}</b>'s` : 'their'} dunk ratings. Flashier = more XP, a little riskier.</p>
           <h3 style="font-family:var(--display);text-transform:uppercase;margin:6px 0;font-size:16px;color:var(--accent2)">Layups</h3>
           <div style="display:flex;flex-direction:column;gap:6px" id="lay">${LAYUP_PACKAGES.map(pk => pkgRow(pk, lv.level >= pk.level, pk.level > lv.level ? `Level ${pk.level}` : '', pkgs.layup === pk.id)).join('')}</div>
           <h3 style="font-family:var(--display);text-transform:uppercase;margin:14px 0 6px;font-size:16px;color:var(--accent2)">Dunks</h3>
@@ -136,21 +149,20 @@ export async function renderProfile(app) {
     bindNav(app);
 
     $('#save-dn', app).onclick = () => { const p = getProfile(); p.displayName = $('#dn', app).value.trim(); saveProfile(p); toast('Name saved'); };
+    $('#pick', app)?.addEventListener('change', (e) => { sel = e.target.value; draw(); });
     $('#skills', app).onclick = (e) => {
       const b = e.target.closest('[data-up]'); if (!b) return;
-      const p = getProfile(); const fp = formPoints(p); if (fp.left <= 0) return;
-      p.formUpgrades = { ...(p.formUpgrades || {}) }; p.formUpgrades[b.dataset.up] = (p.formUpgrades[b.dataset.up] || 0) + 1;
-      saveProfile(p); draw();
+      upd(x => { if (formPoints(x).left <= 0) return; x.formUpgrades = { ...(x.formUpgrades || {}) }; x.formUpgrades[b.dataset.up] = (x.formUpgrades[b.dataset.up] || 0) + 1; });
     };
-    $('#respec', app).onclick = () => { const p = getProfile(); p.formUpgrades = {}; saveProfile(p); toast('Form points refunded'); draw(); };
+    $('#respec', app).onclick = () => { upd(x => { x.formUpgrades = {}; }); toast('Form points refunded'); };
     const pick = (id, key) => $(id, app).onclick = (e) => {
       const el = e.target.closest('.form-opt'); if (!el || el.classList.contains('locked')) return;
-      const p = getProfile(); p[key] = el.dataset.f; saveProfile(p); toast(`${el.querySelector('b').textContent} equipped`); draw();
+      upd(x => { x[key] = el.dataset.f; }); toast(`${el.querySelector('b').textContent} equipped`);
     };
     pick('#lay', 'layupPkg'); pick('#dunk', 'dunkPkg');
     $('#forms', app).onclick = (e) => {
       const el = e.target.closest('.form-opt'); if (!el || el.classList.contains('locked')) return;
-      const p = getProfile(); p.shotForm = el.dataset.f; saveProfile(p); toast(`${FORMS.find(f => f.id === el.dataset.f).name} equipped`); draw();
+      upd(x => { x.shotForm = el.dataset.f; }); toast(`${FORMS.find(f => f.id === el.dataset.f).name} equipped`);
     };
     $('#signout', app)?.addEventListener('click', async () => {
       if (!(await confirmModal('Sign out?', 'Your data stays saved in your account. Sign back in any time.', 'Sign out', false))) return;

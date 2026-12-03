@@ -85,6 +85,9 @@ create table if not exists public.players (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+alter table public.players add column if not exists level int not null default 1;
+alter table public.players drop constraint if exists players_level_range;
+alter table public.players add constraint players_level_range check (level between 1 and 99);
 create index if not exists players_user_idx on public.players (user_id);
 alter table public.players enable row level security;
 drop policy if exists "players are public" on public.players;
@@ -273,7 +276,8 @@ select p.id, p.user_id, p.name, p.nickname, p.number, p.position, p.height_in, p
   coalesce(c.fgm, 0) as fgm, coalesce(c.fga, 0) as fga, coalesce(c.tpm, 0) as tpm, coalesce(c.tpa, 0) as tpa,
   coalesce(c.ftm, 0) as ftm, coalesce(c.fta, 0) as fta, coalesce(c.greens, 0) as greens, coalesce(c.dunks, 0) as dunks,
   coalesce(c.best_pts, 0) as best_pts, coalesce(c.best_reb, 0) as best_reb, coalesce(c.best_ast, 0) as best_ast,
-  coalesce(c.best_stl, 0) as best_stl, coalesce(c.best_blk, 0) as best_blk, coalesce(c.best_tpm, 0) as best_tpm
+  coalesce(c.best_stl, 0) as best_stl, coalesce(c.best_blk, 0) as best_blk, coalesce(c.best_tpm, 0) as best_tpm,
+  p.level
 from public.players p
 left join public.career_stats c on c.player_id = p.id
 left join public.profiles pr on pr.id = p.user_id;

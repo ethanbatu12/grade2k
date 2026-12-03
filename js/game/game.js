@@ -14,7 +14,7 @@ import { Hud } from './hud.js';
 import { Sfx } from './sfx.js';
 import { BALL, HOOPS, SIM_HZ, ARENA, COURT } from './constants.js';
 import { TEMPLATES } from '../data/attributes.js';
-import { getPlayer, getSettings, updateStats, newPlayer, displayName, getProfile, addXp, logSession, checkAchievements } from '../store.js';
+import { getPlayer, getSettings, updateStats, newPlayer, displayName, getProfile, getProg, addXp, logSession, checkAchievements } from '../store.js';
 import { XP, levelFromXp, rankFor, activeForm, FORMS, activePackages, cpuPackages, LAYUP_PACKAGES, DUNK_PACKAGES, DRIBBLE_MOVES } from '../data/levels.js';
 import { toast } from '../ui/common.js';
 import { getMode, recordGame } from '../cloud/cloud.js';
@@ -29,7 +29,8 @@ export async function startGame(app, playerId) {
   if (!player) { location.hash = '#/play'; return; }
   const saveStats = player.id !== 'rookie';
   // your account level shapes your jump-shot form (bigger green windows, faster release)
-  player = { ...player, form: activeForm(getProfile()), pkgs: activePackages(getProfile(), player.attributes) };
+  // this player's own level shapes their jump-shot form and finishing packages
+  player = { ...player, form: activeForm(getProg(player.id)), pkgs: activePackages(getProg(player.id), player.attributes) };
   let startedAt = Date.now();
   let sessionXp = 0;
 
@@ -189,7 +190,7 @@ export async function startGame(app, playerId) {
     quit: () => { location.hash = '#/'; },
   });
   // ---------- shift lock: mouse turns the camera, your player faces where you aim ----------
-  hud.setLevel(levelFromXp(getProfile().xp));
+  hud.setLevel(levelFromXp(getProg(player.id).xp));
   let shiftLock = false, camPitch = 0.42;
   // grab the mouse (hidden cursor, unlimited turning). Raw movement where the browser supports it.
   const lockMouse = () => {
@@ -259,7 +260,7 @@ export async function startGame(app, playerId) {
   // ---------- XP, level-ups, achievements ----------
   function gainXp(amount) {
     sessionXp += amount;
-    const r = addXp(amount);
+    const r = addXp(amount, saveStats ? player.id : null);
     hud.setLevel(levelFromXp(r.xp));
     if (r.after > r.before) {
       const unlocked = FORMS.find(f => f.level > r.before && f.level <= r.after);
@@ -267,7 +268,7 @@ export async function startGame(app, playerId) {
         hud.feedback(`Level ${r.after}!`, unlocked ? `New jump-shot form unlocked: ${unlocked.name}` : `${rankFor(r.after).name} · your form improved`, 'green dark', 2200);
         sfx.play('green');
       }, 900);
-      player.form = activeForm(getProfile());
+      player.form = activeForm(getProg(player.id));
       actor.data.form = player.form;
     }
     for (const a of checkAchievements()) setTimeout(() => toast(`🏆 Achievement: ${a.name}`), 600);
@@ -294,7 +295,9 @@ export async function startGame(app, playerId) {
     };
     if (seconds < 10) return; // too short to count
     if (is1v1) Object.assign(payload, { target: match.to, team_score: match.score[0], opp_score: match.score[1], won: result === 'W', forfeit: !result });
-    flushNow().then(() => recordGame(payload))
+    // the server takes one game per 10 s (anti-spam): if we're too quick, wait and try once more
+    const send = () => recordGame(payload).catch(e => /slow down/i.test(e.message || '') ? new Promise(r => setTimeout(r, 11000)).then(() => recordGame(payload)) : Promise.reject(e));
+    flushNow().then(send)
       .then(() => toast('Game saved to your online career'))
       .catch(e => { console.warn('Online game save failed', e); toast(`Couldn't save this game online: ${e.message}`); });
   }

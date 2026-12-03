@@ -198,13 +198,30 @@ const EMPTY_PROFILE = () => ({ displayName: '', xp: 0, createdAt: Date.now(), se
 export function getProfile() { return { ...EMPTY_PROFILE(), ...read(KEYS.profile, {}) }; }
 export function saveProfile(p) { p.updatedAt = Date.now(); write(KEYS.profile, p); }
 
-/** Add XP; returns { before, after } levels so the game can celebrate level-ups. */
-export function addXp(amount) {
+// ---------- Per-player progression ----------
+// Every player has their own level, XP, jump-shot form, form upgrades and finishing packages.
+// Stored in the (private, synced) profile under prog[playerId]; each player starts at level 1.
+const EMPTY_PROG = () => ({ xp: 0, shotForm: null, formUpgrades: {}, layupPkg: null, dunkPkg: null });
+export function getProg(playerId) { return { ...EMPTY_PROG(), ...((getProfile().prog || {})[playerId] || {}) }; }
+export function saveProg(playerId, prog) {
+  if (!playerId || playerId === 'rookie') return;
   const p = getProfile();
-  const before = levelFromXp(p.xp).level;
+  p.prog = { ...(p.prog || {}), [playerId]: { ...prog, updatedAt: Date.now() } };
+  saveProfile(p);
+}
+export const playerLevel = (playerId) => levelFromXp(getProg(playerId).xp).level;
+
+/** Add XP to a player (and to the account total, used for achievements). Returns that player's levels before/after. */
+export function addXp(amount, playerId) {
+  const p = getProfile();
   p.xp = Math.max(0, Math.round(p.xp + amount));
   saveProfile(p);
-  return { before, after: levelFromXp(p.xp).level, xp: p.xp };
+  if (!playerId || playerId === 'rookie') return { before: 1, after: 1, xp: 0 };
+  const g = getProg(playerId);
+  const before = levelFromXp(g.xp).level;
+  g.xp = Math.max(0, Math.round(g.xp + amount));
+  saveProg(playerId, g);
+  return { before, after: levelFromXp(g.xp).level, xp: g.xp };
 }
 
 /** Lifetime totals across every player, plus profile level (for achievements and the profile page). */

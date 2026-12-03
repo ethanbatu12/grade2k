@@ -7,6 +7,8 @@ import { renderStats } from './ui/stats.js';
 import { renderSettings } from './ui/settings.js';
 import { renderPlaySetup } from './ui/play.js';
 import { renderLogin } from './ui/login.js';
+import { confirmModal } from './ui/common.js';
+import { renderRescue } from './ui/rescue.js';
 import { renderProfile } from './ui/profile.js';
 import { renderMixamo } from './ui/mixamo.js';
 import { renderGlobal, renderPlayerPage, renderAdmin, renderResetPassword } from './ui/online.js';
@@ -22,6 +24,7 @@ const routes = [
   [/^#\/player\/([\w-]+)$/, renderPlayerPage],
   [/^#\/admin$/, renderAdmin],
   [/^#\/reset-password$/, renderResetPassword],
+  [/^#\/rescue$/, renderRescue],
   [/^#?\/?$/, renderMenu],
   [/^#\/play$/, renderPlaySetup],
   [/^#\/game\/([\w-]+)$/, (app, m) => import('./game/game.js').then(mod => mod.startGame(app, m[1]))],
@@ -48,7 +51,7 @@ async function route() {
     history.replaceState(null, '', target);
   }
   // login comes first: until you sign in or pick offline, every screen goes to the login page
-  if (!getMode() && location.hash !== '#/login' && location.hash !== '#/reset-password') { history.replaceState(null, '', '#/login'); }
+  if (!getMode() && location.hash !== '#/login' && location.hash !== '#/reset-password' && location.hash !== '#/rescue') { history.replaceState(null, '', '#/login'); }
   currentHash = location.hash || '#/';
   if (typeof cleanup === 'function') { try { cleanup(); } catch (e) { console.error(e); } }
   cleanup = null;
@@ -90,7 +93,7 @@ async function boot() {
   if (mode === 'cloud') {
     let user = null;
     try { if (isConfigured()) user = await currentUser(); } catch (e) { console.warn(e); }
-    if (user) { setNamespace(user.id); startSync(user).then(() => { if (location.hash === '#/' || location.hash === '') route(); }); }
+    if (user) { setNamespace(user.id); startSync(user, { askImport: (n) => confirmModal('Bring your players along?', `This computer has ${n} player${n === 1 ? '' : 's'} that aren't in your account yet. Copy them in so they're saved online?`, 'Copy them in', false) }).then(() => { if (location.hash === '#/' || location.hash === '') route(); }); }
     else setMode(null); // session expired → sign in again
   } else {
     setNamespace(null);
