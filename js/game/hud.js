@@ -19,7 +19,7 @@ function controlsRows(k) {
     r('Euro step (with the ball)', k('euro')),
     r('Behind the back', k('btb')),
     r('Between the legs', k('btl')),
-    r('Defensive stance / slide', k('defend')),
+    r('Defensive stance — hold: hands out, slows the ball handler', k('defend')),
     r('Pass to teammate #1 / #2 / #3 / #4 (number over their head)', '<kbd>1</kbd>–<kbd>4</kbd>'),
     r('Quick pass (to the teammate you point at)', k('freeThrow')),
     r('Pump fake: quick tap of Shoot', k('shoot')),

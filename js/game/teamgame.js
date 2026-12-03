@@ -436,7 +436,7 @@ export async function startTeamGame(app, opts) {
       else if (meA.held && meA.hasBall) hud.setPrompt(mates.length > 1 ? `Dribble picked up — shoot, pass (<kbd>1</kbd>${mates.length > 2 ? `–<kbd>${mates.length - 1}</kbd>` : ''} or <kbd>${pk('freeThrow')}</kbd>) or pivot (moving = travel)` : 'Dribble picked up — shoot or pivot (moving = travel)');
       else if (meA.posting) hud.setPrompt(`Posting up · <kbd>${pk('shoot')}</kbd> hook · <kbd>${pk('cross')}</kbd> drop step · <kbd>${pk('spin')}</kbd> spin · <kbd>${pk('hesi')}</kbd> shimmy · <kbd>${pk('stepback')}</kbd> fade`);
       else if (meA.hasBall && mates.length > 1) hud.setPrompt(`<kbd>1</kbd>${mates.length > 2 ? `–<kbd>${mates.length - 1}</kbd>` : ''} pass to that teammate · <kbd>${pk('freeThrow')}</kbd> quick pass · <kbd>${pk('shoot')}</kbd> shoot · quick tap = pump fake`);
-      else if (holder && holder.team !== myTeam) hud.setPrompt(`Defense: <kbd>${pk('defend')}</kbd> stance · <kbd>${pk('steal')}</kbd> steal · <kbd>${pk('jump')}</kbd> contest`);
+      else if (holder && holder.team !== myTeam) hud.setPrompt(`Defense: hold <kbd>${pk('defend')}</kbd> hands out (slows him) · <kbd>${pk('steal')}</kbd> steal · <kbd>${pk('jump')}</kbd> contest`);
       else hud.setPrompt('');
     }
     renderer.render(scene, camera);

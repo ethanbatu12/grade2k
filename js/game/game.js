@@ -478,7 +478,7 @@ export async function startGame(app, playerId) {
     else if (match && match.mustClear && match.mustClear(0) && actor.hasBall) hud.setPrompt('Take it back past the 3-point line!');
     else if (actor.posting) hud.setPrompt(`Posting up — back him down · <kbd>${promptKeys.shoot}</kbd> hook · <kbd>${promptKeys.cross}</kbd> drop step · <kbd>${promptKeys.spin}</kbd> spin · <kbd>${promptKeys.hesi}</kbd> shimmy · <kbd>${promptKeys.stepback}</kbd> fade`);
     else if (shiftLock && !document.pointerLockElement && !paused) hud.setPrompt('Shift lock on — click the court to lock your mouse');
-    else if (oppHasBall) hud.setPrompt(`Defense: hold <kbd>${promptKeys.defend}</kbd> to guard · <kbd>${promptKeys.steal}</kbd> steal · <kbd>${promptKeys.jump}</kbd> contest`);
+    else if (oppHasBall) hud.setPrompt(`Defense: hold <kbd>${promptKeys.defend}</kbd> hands out (slows him) · <kbd>${promptKeys.steal}</kbd> steal · <kbd>${promptKeys.jump}</kbd> contest`);
     else if (auto) hud.setPrompt(`<kbd>${promptKeys.shoot}</kbd> ${verb}`);
     else if (opt) hud.setPrompt(`<kbd>${promptKeys.shoot}</kbd> Jumper · <kbd>${promptKeys.finish}</kbd> ${verb}`);
     else if (actor.ftMode && actor.hasBall && !actor.action) hud.setPrompt(`Free throw — hold <kbd>${promptKeys.shoot}</kbd>, release in the green`);

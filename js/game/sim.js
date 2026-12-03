@@ -248,8 +248,23 @@ export class GameSim {
     // no sprinting: everyone moves at the same speed; dribble moves (bursts) are what create separation
     a.energy = Math.min(1, a.energy + prof.staminaRegen * dt * (moving ? 0.5 : 1));
     const tired = a.energy < 0.25 ? 0.75 + a.energy : 1;
+    // defense: in stance you slide at full speed with your hands out, and a ball handler right in front of
+    // you (between him and the rim) is slowed down — better defenders slow him more; dribble moves beat it
+    let contain = 1;
+    if (a.hasBall && !a.posting) {
+      const hp = this.targetHoop(a);
+      const hx = hp.x - a.pos.x, hz = hp.z - a.pos.z, hl = len2(hx, hz) || 1;
+      for (const o of this.actors) {
+        if (o.team === a.team || !o.defending || o.stumble > 0) continue;
+        const ox = o.pos.x - a.pos.x, oz = o.pos.z - a.pos.z, d = len2(ox, oz);
+        if (d > 1.6 || (ox * hx + oz * hz) / (d * hl || 1) < 0.2) continue; // close and in front
+        const edge = ((o.data.attributes.perimeterDefense ?? 60) - (a.data.attributes.ballHandle ?? 60)) / 100;
+        contain = Math.min(contain, Math.max(0.5, Math.min(0.8, 0.64 - edge * 0.3 + (d - 0.9) * 0.12)));
+      }
+    }
+    a.contained = contain < 1;
     const top = a.held && a.hasBall ? 1.4 : a.posting ? RUN_SPEED * (0.36 + 0.12 * prof.post) * tired
-      : RUN_SPEED * tired * (a.defending ? 0.9 : 1);
+      : RUN_SPEED * tired * contain;
 
     if (a.action && (a.action.type === 'layup' || a.action.type === 'dunk' || a.action.type === 'move')) {
       // scripted: take-off velocity (finishes) or the burst of a dribble move
@@ -257,7 +272,7 @@ export class GameSim {
       const tx = mx * top, tz = mz * top;
       const dvx = tx - a.vel.x, dvz = tz - a.vel.z;
       const dv = len2(dvx, dvz);
-      const acc = prof.accel * (a.hasBall ? 0.72 + 0.18 * prof.handle + 0.15 * prof.quick : 1);
+      const acc = prof.accel * (a.hasBall ? (0.72 + 0.18 * prof.handle + 0.15 * prof.quick) * (a.contained ? 0.7 : 1) : a.defending ? 1.2 : 1); // stance: quicker slides; hands out: handler can't explode
       const maxDv = (moving ? acc : acc * 1.4) * dt;
       const k = dv > maxDv ? maxDv / dv : 1;
       a.vel.x += dvx * k; a.vel.z += dvz * k;
