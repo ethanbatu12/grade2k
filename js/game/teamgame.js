@@ -132,7 +132,7 @@ export async function startTeamGame(app, opts) {
   const setPaused = (v) => { if (role !== 'local') { paused = false; hud.setPaused(v); input.setEnabled(!v); return; } paused = v; hud.setPaused(v); input.setEnabled(!v); if (v && document.pointerLockElement) document.exitPointerLock?.(); };
   const label = { '1v1': '1v1', '2v2': '2v2', '3v3': '3v3', '5v5': '5v5' }[mode];
   const hint = mode === '5v5' ? `5v5 full court · ${role === 'local' ? 'vs CPU' : 'online'} · 1-4 pass to a teammate's number · 4 quarters, fouls, shot clock`
-    : `${label} half court · ${role === 'local' ? 'vs CPU' : 'online'} · 1-3 pass to a teammate's number · make it take it · take it back after a stop · win by 2`;
+    : `${label} half court · ${role === 'local' ? 'vs CPU' : 'online'} · ${label === '1v1' ? '' : `1-${label === '2v2' ? 1 : 2} pass to a teammate's number · `}make it take it · take it back after a stop · win by 2`;
   const hud = new Hud(root, myRow.build, settings, {
     mode: label, hint,
     pause: () => setPaused(true), resume: () => setPaused(false),
@@ -433,9 +433,9 @@ export async function startTeamGame(app, opts) {
       else if (ms.phase === 'ft') hud.setPrompt(ms.ft === meA.id ? `Free throw — hold <kbd>${pk('shoot')}</kbd>, release in the green` : 'Free throws…');
       else if (ms.phase !== 'live') hud.setPrompt('');
       else if (ms.clear === myTeam && holder?.team === myTeam) hud.setPrompt('Take it back past the 3-point line!');
-      else if (meA.held && meA.hasBall) hud.setPrompt(`Dribble picked up — shoot, pass (<kbd>1</kbd>–<kbd>${Math.max(1, mates.length - 1)}</kbd> or <kbd>${pk('freeThrow')}</kbd>) or pivot (moving = travel)`);
+      else if (meA.held && meA.hasBall) hud.setPrompt(mates.length > 1 ? `Dribble picked up — shoot, pass (<kbd>1</kbd>${mates.length > 2 ? `–<kbd>${mates.length - 1}</kbd>` : ''} or <kbd>${pk('freeThrow')}</kbd>) or pivot (moving = travel)` : 'Dribble picked up — shoot or pivot (moving = travel)');
       else if (meA.posting) hud.setPrompt(`Posting up · <kbd>${pk('shoot')}</kbd> hook · <kbd>${pk('cross')}</kbd> drop step · <kbd>${pk('spin')}</kbd> spin · <kbd>${pk('hesi')}</kbd> shimmy · <kbd>${pk('stepback')}</kbd> fade`);
-      else if (meA.hasBall && mates.length > 1) hud.setPrompt(`<kbd>1</kbd>–<kbd>${mates.length - 1}</kbd> pass to that teammate · <kbd>${pk('freeThrow')}</kbd> quick pass · <kbd>${pk('shoot')}</kbd> shoot · quick tap = pump fake`);
+      else if (meA.hasBall && mates.length > 1) hud.setPrompt(`<kbd>1</kbd>${mates.length > 2 ? `–<kbd>${mates.length - 1}</kbd>` : ''} pass to that teammate · <kbd>${pk('freeThrow')}</kbd> quick pass · <kbd>${pk('shoot')}</kbd> shoot · quick tap = pump fake`);
       else if (holder && holder.team !== myTeam) hud.setPrompt(`Defense: <kbd>${pk('defend')}</kbd> stance · <kbd>${pk('steal')}</kbd> steal · <kbd>${pk('jump')}</kbd> contest`);
       else hud.setPrompt('');
     }

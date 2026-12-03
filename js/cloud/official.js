@@ -1,12 +1,12 @@
 // The game owner's players ("official players"): everyone sees them in the Player Database and can play
 // against them. Read-only — they come from the public players table, so only the owner (and the admin
-// rating tools) can change them. Cached in sessionStorage so the game can look one up without waiting.
+// rating tools) can change them. Cached in localStorage so the game can look one up without waiting.
 import { OWNER_USER_ID } from './config.js';
 import { isConfigured } from './cloud.js';
 
 const KEY = 'grade2k.official.v1';
 let cache = null;
-const read = () => { if (cache) return cache; try { cache = JSON.parse(sessionStorage.getItem(KEY) || 'null'); } catch { cache = null; } return cache; };
+const read = () => { if (cache) return cache; try { cache = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { cache = null; } return cache; };
 
 const toBuild = (r) => ({
   id: r.id, official: true, owner: r.owner || '', level: r.level || 1,
@@ -25,9 +25,14 @@ export async function loadOfficialPlayers(fresh = false) {
     const { data, error } = await c.from('player_cards').select('*').eq('user_id', OWNER_USER_ID).order('overall', { ascending: false });
     if (error) throw error;
     cache = (data || []).map(toBuild);
-    try { sessionStorage.setItem(KEY, JSON.stringify(cache)); } catch {}
+    try { localStorage.setItem(KEY, JSON.stringify(cache)); } catch {}
     return cache;
   } catch (e) { console.warn('official players', e); return read() || []; }
 }
 /** Already-loaded official player by id (or null). */
 export const getOfficialPlayer = (id) => (read() || []).find(p => p.id === id) || null;
+/** A player you can play as: one of yours, or one of the owner's (read-only). */
+export async function anyPlayer(id) {
+  const { getPlayer } = await import('../store.js');
+  return getPlayer(id) || getOfficialPlayer(id);
+}

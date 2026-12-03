@@ -18,7 +18,7 @@ export function renderPlaySetup(app) {
   try { saved = JSON.parse(sessionStorage.getItem(KEY)) || {}; } catch {}
   const st = {
     mode: MODES.some(m => m.id === saved.mode && !m.soon) ? saved.mode : 'shootaround',
-    pick: getMyPlayerId() && players.some(p => p.id === getMyPlayerId()) ? getMyPlayerId() : players[0]?.id || null,
+    pick: getMyPlayerId() && players.some(p => p.id === getMyPlayerId()) ? getMyPlayerId() : players[0]?.id || (saved.pick && getOfficialPlayer(saved.pick) ? saved.pick : null),
     opp: saved.opp && (saved.opp === 'cpu' || players.some(p => p.id === saved.opp) || getOfficialPlayer(saved.opp)) ? saved.opp : 'cpu',
     diff: DIFFICULTY[saved.diff] ? saved.diff : 'pro',
     to: saved.to || 11,
@@ -62,6 +62,9 @@ export function renderPlaySetup(app) {
         }).join('')}</div>` : `
           <p class="muted">You haven't created anyone yet. You can jump in as a 60-overall Rookie, or create yourself first.</p>
           <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn primary" id="rookie">Play as Rookie</button><button class="btn" data-nav="#/create">Create a Player</button></div>`}
+        ${official.length ? `<h2 style="margin-top:20px">⭐ Or play as an official player</h2>
+          <p class="muted" style="margin-top:-6px;font-size:13px">Made by the game's owner. You can play as them, but not edit them.</p>
+          <div class="pick-grid">${official.map(p => playerCard(p, { clickable: true, extraClass: p.id === st.pick ? 'on' : '' })).join('')}</div>` : ''}
       </div>
     </div>`;
     bindNav(app);
@@ -83,7 +86,7 @@ export function renderPlaySetup(app) {
     $('#rookie', app)?.addEventListener('click', () => go('rookie'));
   };
   const go = (id) => {
-    sessionStorage.setItem(KEY, JSON.stringify({ mode: st.mode, opp: st.opp, diff: st.diff, to: st.to }));
+    sessionStorage.setItem(KEY, JSON.stringify({ mode: st.mode, opp: st.opp, diff: st.diff, to: st.to, pick: id }));
     location.hash = `#/game/${id}`;
   };
   draw();

@@ -8,6 +8,9 @@ import { getPlayers, getPlayer, getMyPlayerId, getProfile, getProg, displayName,
 import { activeForm, activePackages, cpuPackages } from '../data/levels.js';
 import { calcOverall } from '../data/attributes.js';
 import { isConfigured, getMode, joinOnlineMatch, recordOnlineMatch, officialRatingsFor } from '../cloud/cloud.js';
+import { loadOfficialPlayers, getOfficialPlayer } from '../cloud/official.js';
+import { OWNER_USER_ID } from '../cloud/config.js';
+const playable = (id) => getPlayer(id) || getOfficialPlayer(id);
 import { getSyncUser, flushNow } from '../cloud/sync.js';
 import { MODES, newCode, cleanCode, joinRoom, currentRoom, clientId } from '../net/room.js';
 
@@ -17,7 +20,7 @@ const savePrefs = (p) => { try { localStorage.setItem(PREF, JSON.stringify({ ...
 
 /** What I bring into a game: my player's build (no photo) + this player's own form and packages. */
 function myBuild(playerId) {
-  const p = getPlayer(playerId);
+  const p = playable(playerId);
   if (!p) return null;
   const { photo, ...rest } = p;
   const g = getProg(p.id);
@@ -34,7 +37,9 @@ export function renderOnlineMenu(app) {
   const players = getPlayers();
   const pr = prefs();
   let mode = pr.mode || '1v1';
-  let pid = pr.playerId && getPlayer(pr.playerId) ? pr.playerId : (getMyPlayerId() || players[0]?.id);
+  const localIds = new Set(players.map(p => p.id));
+  let official = [];
+  let pid = pr.playerId && playable(pr.playerId) ? pr.playerId : (getMyPlayerId() || players[0]?.id);
   const signedIn = getMode() === 'cloud' && !!getSyncUser();
   const draw = () => {
     app.innerHTML = `
@@ -44,7 +49,8 @@ export function renderOnlineMenu(app) {
         <h2>1 · Mode</h2>
         <div class="mode-grid">${Object.keys(MODES).map(m => `<button class="mode-card ${m === mode ? 'on' : ''}" data-m="${m}"><b>${m}</b><small>${m === '5v5' ? 'Full court · 4 quarters · fouls' : `Half court · make it take it`}</small></button>`).join('')}</div>
         <h2 style="margin-top:18px">2 · Your player</h2>
-        ${players.length ? `<select class="input" id="pl" style="max-width:420px">${players.map(p => `<option value="${esc(p.id)}" ${p.id === pid ? 'selected' : ''}>${esc(displayName(p))} · ${calcOverall(p.attributes, p.position)} OVR · Lv ${levelOf(p.id)}</option>`).join('')}</select>`
+        ${players.length || official.length ? `<select class="input" id="pl" style="max-width:420px">${players.map(p => `<option value="${esc(p.id)}" ${p.id === pid ? 'selected' : ''}>${esc(displayName(p))} · ${calcOverall(p.attributes, p.position)} OVR · Lv ${levelOf(p.id)}</option>`).join('')}
+          ${official.length ? `<optgroup label="⭐ Official players (play as, can't edit)">${official.map(p => `<option value="${esc(p.id)}" ${p.id === pid ? 'selected' : ''}>${esc(displayName(p))} · ${calcOverall(p.attributes, p.position)} OVR</option>`).join('')}</optgroup>` : ''}</select>`
           : '<p class="muted">You need a player first. <a href="#/create">Create one</a>.</p>'}
         <div class="field" style="margin-top:12px;max-width:420px"><label for="nm">Name in the lobby</label><input class="input" id="nm" maxlength="20" value="${esc(myName())}" placeholder="Your name"></div>
         <p class="muted" style="font-size:13px;margin:6px 0 0">${signedIn ? '✅ Signed in — your stats, wins and losses save to your account.' : '⚠️ Playing as a guest — you can play, but stats only save when you\'re signed in.'}</p>
@@ -53,17 +59,17 @@ export function renderOnlineMenu(app) {
         <div class="panel">
           <h2>Create Private Match</h2>
           <p class="muted" style="margin-top:-6px">You host: you get a room code to send to your friends. Empty spots can be filled with CPUs.</p>
-          <button class="btn primary" id="create" ${players.length ? '' : 'disabled'}>Create ${mode} room</button>
+          <button class="btn primary" id="create" ${players.length || official.length ? '' : 'disabled'}>Create ${mode} room</button>
         </div>
         <div class="panel">
           <h2>Join With Room Code</h2>
-          <div style="display:flex;gap:8px"><input class="input" id="code" maxlength="6" placeholder="e.g. K7Q2M" style="text-transform:uppercase;max-width:180px"><button class="btn primary" id="join" ${players.length ? '' : 'disabled'}>Join</button></div>
+          <div style="display:flex;gap:8px"><input class="input" id="code" maxlength="6" placeholder="e.g. K7Q2M" style="text-transform:uppercase;max-width:180px"><button class="btn primary" id="join" ${players.length || official.length ? '' : 'disabled'}>Join</button></div>
         </div>
       </div>
       <div class="panel" style="margin-top:18px">
         <h2>Practice vs CPU (offline)</h2>
         <p class="muted" style="margin-top:-6px">Same modes and rules, with CPU teammates and opponents — no internet needed.</p>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">${Object.keys(MODES).map(m => `<button class="btn" data-local="${m}" ${players.length ? '' : 'disabled'}>${m} vs CPU</button>`).join('')}</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">${Object.keys(MODES).map(m => `<button class="btn" data-local="${m}" ${players.length || official.length ? '' : 'disabled'}>${m} vs CPU</button>`).join('')}</div>
       </div>
     </div>`;
     bindNav(app);
@@ -75,6 +81,12 @@ export function renderOnlineMenu(app) {
     app.querySelectorAll('[data-local]').forEach(b => b.onclick = () => { if (!name()) return; startLocal(b.dataset.local, pid); });
   };
   draw();
+  // the owner's players: anyone can play as them (not edit them)
+  loadOfficialPlayers().then(list => {
+    official = list.filter(p => !localIds.has(p.id));
+    if (!pid && official[0]) pid = official[0].id;
+    if (official.length && location.hash === '#/online') draw();
+  });
 }
 const levelOf = (id) => playerLevel(id);
 
@@ -105,7 +117,7 @@ export async function renderLobby(app, m) {
   const code = cleanCode(m[1]);
   if (!isConfigured()) { location.hash = '#/online'; return; }
   const pr = prefs();
-  const pid = pr.playerId && getPlayer(pr.playerId) ? pr.playerId : (getMyPlayerId() || getPlayers()[0]?.id);
+  const pid = pr.playerId && playable(pr.playerId) ? pr.playerId : (getMyPlayerId() || getPlayers()[0]?.id);
   if (!pid || !myName()) { toast('Pick a player and a name first'); location.hash = '#/online'; return; }
   let intent = {};
   try { intent = JSON.parse(sessionStorage.getItem('grade2k.roomIntent')) || {}; } catch {}
@@ -211,7 +223,7 @@ async function hostStart(room) {
   const official = await officialRatingsFor(humanIds).catch(() => null);
   const fixBuild = (h) => {
     if (!official || !h.build) return h.build;
-    const row = official.find(r => r.id === h.playerId && (!h.userId || r.user_id === h.userId));
+    const row = official.find(r => r.id === h.playerId && (!h.userId || r.user_id === h.userId || r.user_id === OWNER_USER_ID));
     const attributes = row ? { ...h.build.attributes, ...row.attributes } : Object.fromEntries(Object.keys(h.build.attributes || {}).map(k => [k, 60]));
     const position = row?.position || h.build.position;
     return { ...h.build, attributes, position, overall: calcOverall(attributes, position) };
@@ -242,7 +254,7 @@ export async function renderOnlineGame(app) {
   const role = isLocal ? 'local' : room.isHost() ? 'host' : 'client';
   const me = g.roster[mySlot];
   // signed in: tell the server I'm in this match (so the host's result can count for me)
-  if (getSyncUser() && me.playerId && !isLocal) { flushNow().then(() => joinOnlineMatch(g.matchKey, me.playerId, me.team)).catch(e => console.warn('join match', e)); }
+  if (getSyncUser() && me.playerId && !isLocal && !me.build?.official) { flushNow().then(() => joinOnlineMatch(g.matchKey, me.playerId, me.team)).catch(e => console.warn('join match', e)); }
   const { startTeamGame } = await import('../game/teamgame.js');
   return startTeamGame(app, {
     ...g, mySlot, role, net: isLocal ? null : room,

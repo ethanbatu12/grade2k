@@ -26,7 +26,7 @@ const CAM_DIST = { close: 3.8, default: 5.4, far: 7.6 };
 
 export async function startGame(app, playerId) {
   const settings = getSettings();
-  let player = playerId === 'rookie' ? Object.assign(newPlayer(), { id: 'rookie', name: 'Rookie', number: 0 }) : getPlayer(playerId);
+  let player = playerId === 'rookie' ? Object.assign(newPlayer(), { id: 'rookie', name: 'Rookie', number: 0 }) : getPlayer(playerId) || getOfficialPlayer(playerId);
   if (!player) { location.hash = '#/play'; return; }
   const saveStats = player.id !== 'rookie';
   // your account level shapes your jump-shot form (bigger green windows, faster release)
@@ -286,7 +286,7 @@ export async function startGame(app, playerId) {
 
   /** Signed in? Send this game to the central database (the server checks it before it counts). */
   function saveGameOnline(s, result, seconds) {
-    if (!saveStats || getMode() !== 'cloud' || !getSyncUser()) return;
+    if (!saveStats || player.official || getMode() !== 'cloud' || !getSyncUser()) return; // official players: stats stay on this device
     const is1v1 = mode === '1v1' && match;
     const payload = {
       player_id: player.id, mode, duration_s: Math.max(10, seconds),
