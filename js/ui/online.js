@@ -136,6 +136,7 @@ export async function renderAdmin(app) {
     $('#body', app).innerHTML = `
       <div class="panel"><div class="stat-strip">${[['Accounts', x.accounts], ['Players', x.players], ['1v1 games', x.games], ['All games', x.sessions], ['Points scored', x.points]]
         .map(([l, v]) => `<div><b style="font-size:24px">${Number(v || 0).toLocaleString()}</b><div class="muted" style="font-size:12px">${l}</div></div>`).join('')}</div></div>
+      <div class="panel" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:220px"><b>🎙️ Announcer lines</b><div class="muted" style="font-size:13px">Nicknames, jokes and custom commentary for each official player.</div></div><button class="btn primary" onclick="location.hash='#/admin/announcer'">Edit announcer</button></div>
       <div class="panel"><h2>All accounts (${accounts.length})</h2>
         <div class="table-scroll"><table class="tbl"><thead><tr><th>Display name</th><th>Email</th><th>Joined</th><th>Last sign-in</th><th>Players</th><th>Games</th><th></th></tr></thead><tbody>
         ${accounts.map(a => `<tr><td>${esc(a.display_name || '')}</td><td>${esc(a.email || '')}</td><td>${a.created_at ? when(a.created_at) : '—'}</td><td>${a.last_sign_in_at ? when(a.last_sign_in_at) : '—'}</td>

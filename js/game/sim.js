@@ -72,7 +72,7 @@ export class GameSim {
       prevShoot: false,
       ftMode: false,
       landT: 0,
-      stats: { pts: 0, fgm: 0, fga: 0, tpm: 0, tpa: 0, ftm: 0, fta: 0, greens: 0, dunks: 0, layups: 0, streak: 0, bestStreak: 0, reb: 0, stl: 0, blk: 0, ast: 0, tov: 0, pf: 0 },
+      stats: { pts: 0, fgm: 0, fga: 0, tpm: 0, tpa: 0, ftm: 0, fta: 0, greens: 0, dunks: 0, layups: 0, streak: 0, bestStreak: 0, reb: 0, stl: 0, blk: 0, ast: 0, tov: 0, pf: 0, ankles: 0 },
       stealCd: 0,
       dribbleHand: p.hand === 'Left' ? -1 : 1, // 1 = right hand, -1 = left
       moveCd: 0, chain: 0, chainUntil: -9, lastMoveEnd: -9, stumble: 0, stepbackUntil: -9,
@@ -548,7 +548,7 @@ export class GameSim {
     const from = this._handPos(a);
     const to = aimPoint(act.hoop, from, make, 1 - (timing.mult ?? 1), this.rng);
     const vel = solveLaunch(from, to, arcFor(act.zone.dist, act.kind));
-    this._launch(a, from, vel, { kind: act.kind, value: act.value, hoopSide: act.hoop.side, green: timing.green });
+    this._launch(a, from, vel, { kind: act.kind, value: act.value, hoopSide: act.hoop.side, green: timing.green, dist: act.zone?.dist });
     act.released = true; act.lockFeet = false;
     if (act.kind !== 'ft') this._checkBlock(a, from, act.hoop, (a.data.form?.blockMult ?? 1) * (act.style === 'hook' ? 0.5 : act.style === 'fade' ? 0.6 : 1));
     const s = a.stats;
@@ -723,6 +723,7 @@ export class GameSim {
       const p = Math.max(0.02, Math.min(0.55, 0.04 + edge + M.ankle * (0.5 + h) + Math.min(chain, 2) * 0.05 + (len2(o.vel.x, o.vel.z) > 2.5 ? 0.06 : 0)));
       if (this.rng() < p) {
         o.stumble = 0.6 + this.rng() * 0.6; o.vel.x *= 0.2; o.vel.z *= 0.2;
+        a.stats.ankles = (a.stats.ankles || 0) + 1;
         this.emit('ankles', { actorId: a.id, victim: o.id, move: type });
       }
     }
@@ -869,7 +870,7 @@ export class GameSim {
         const helper = b.shot.assistBy && b.shot.kind !== 'ft' ? this.actorById(b.shot.assistBy) : null;
         if (helper && helper.team === a.team) { helper.stats.ast++; this.emit('assist', { actorId: helper.id, to: a.id }); }
         s.streak++; s.bestStreak = Math.max(s.bestStreak, s.streak);
-        this.emit('score', { actorId: a.id, value: v, kind: b.shot.kind, pkg: b.shot.pkg, green: b.shot.green, streak: s.streak });
+        this.emit('score', { actorId: a.id, value: v, kind: b.shot.kind, pkg: b.shot.pkg, green: b.shot.green, streak: s.streak, dist: b.shot.dist, assistBy: helper && helper.team === a.team ? helper.id : null });
       }
       this.emit('swish', { hoopSide: data.hoop.side });
       return;
@@ -944,6 +945,7 @@ export class GameSim {
         const pa = Math.max(0.03, Math.min(0.5, 0.06 + edge + M.ankle * (0.5 + sk)));
         if (this.rng() < pa) {
           a.stumble = 0.6 + this.rng() * 0.6; a.vel.x *= 0.2; a.vel.z *= 0.2;
+          h.stats.ankles = (h.stats.ankles || 0) + 1;
           this.emit('ankles', { actorId: h.id, victim: a.id, move: h.action.move });
           return;
         }

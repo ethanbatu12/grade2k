@@ -155,6 +155,8 @@ export const DEFAULT_SETTINGS = {
   showShotDetails: true,    // show make % next to timing feedback
   showControls: true,
   mouseSens: 1,             // shift-lock mouse sensitivity
+  announcer: true,          // spoken play-by-play in team games / MyCareer
+  announcerVolume: 0.9,
 };
 export function getSettings() {
   const s = read(KEYS.settings, {});

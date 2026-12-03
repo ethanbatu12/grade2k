@@ -12,6 +12,7 @@ import { renderRescue } from './ui/rescue.js';
 import { renderOnlineMenu, renderLobby, renderOnlineGame } from './ui/onlineplay.js';
 import { renderFriends, renderUserPage } from './ui/friends.js';
 import { mountSocial } from './ui/social.js';
+import { renderCareer, renderCareerNew, renderCareerPlay, renderHighlights, renderReplay, renderAnnouncerAdmin } from './ui/mycareer.js';
 import { renderProfile } from './ui/profile.js';
 import { renderMixamo } from './ui/mixamo.js';
 import { renderGlobal, renderPlayerPage, renderAdmin, renderResetPassword } from './ui/online.js';
@@ -26,6 +27,12 @@ const routes = [
   [/^#\/global$/, renderGlobal],
   [/^#\/player\/([\w-]+)$/, renderPlayerPage],
   [/^#\/admin$/, renderAdmin],
+  [/^#\/admin\/announcer$/, renderAnnouncerAdmin],
+  [/^#\/career$/, renderCareer],
+  [/^#\/career\/new$/, renderCareerNew],
+  [/^#\/career\/play$/, renderCareerPlay],
+  [/^#\/highlights$/, renderHighlights],
+  [/^#\/replay\/([\w-]+)$/, renderReplay],
   [/^#\/reset-password$/, renderResetPassword],
   [/^#\/rescue$/, renderRescue],
   [/^#\/online$/, renderOnlineMenu],

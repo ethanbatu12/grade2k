@@ -192,7 +192,7 @@ export async function renderUserPage(app, m) {
 }
 
 /** A small turning 3D preview of a player's character (falls back to nothing if WebGL isn't available). */
-async function mountCharacter(el, build) {
+export async function mountCharacter(el, build) {
   if (!el) return null;
   try {
     const THREE = await import('three');

@@ -20,6 +20,8 @@ export function renderSettings(app) {
         <section class="panel">
           <h2>Game</h2>
           <div class="set-row"><span>Sound volume</span><input type="range" min="0" max="1" step="0.05" id="vol" value="${s.volume}" style="max-width:180px"></div>
+          <div class="set-row"><span>🎙️ Announcer (spoken commentary)</span><input type="checkbox" id="ann" ${s.announcer !== false ? 'checked' : ''}></div>
+          <div class="set-row"><span>Announcer volume <button class="btn small" id="annTest" type="button">Test</button></span><input type="range" min="0" max="1" step="0.05" id="annVol" value="${s.announcerVolume ?? 0.9}" style="max-width:180px"></div>
           <div class="set-row"><span>Camera distance</span>
             <div class="seg" id="cam" style="min-width:220px">${['close', 'default', 'far'].map(v => `<button data-v="${v}" class="${s.cameraDistance === v ? 'on' : ''}">${v[0].toUpperCase() + v.slice(1)}</button>`).join('')}</div></div>
           <div class="set-row"><span>Show make % with shot feedback</span><input type="checkbox" id="details" ${s.showShotDetails ? 'checked' : ''}></div>
@@ -95,6 +97,15 @@ export function renderSettings(app) {
 
   $('#kb-reset', app).onclick = () => { s.keybinds = { ...DEFAULT_KEYBINDS }; save(); drawKb(); toast('Controls reset'); };
   $('#vol', app).oninput = (e) => { s.volume = Number(e.target.value); save(); };
+  $('#ann', app).onchange = (e) => { s.announcer = e.target.checked; save(); };
+  $('#annVol', app).oninput = (e) => { s.announcerVolume = Number(e.target.value); save(); };
+  $('#annTest', app).onclick = async () => {
+    const { Announcer, announcerSupported } = await import('../game/announcer.js');
+    if (!announcerSupported()) { toast('This browser can\'t speak — try Chrome, Edge or Safari'); return; }
+    const a = new Announcer({ who: () => null, teamName: () => '', volume: s.announcerVolume ?? 0.9 });
+    a.say('Bang! From downtown! The announcer is ready to go.', 3, 1.6);
+    setTimeout(() => a.dispose(), 6000);
+  };
   $('#sens', app).oninput = (e) => { s.mouseSens = Number(e.target.value); save(); };
   $('#details', app).onchange = (e) => { s.showShotDetails = e.target.checked; save(); };
   $('#showctl', app).onchange = (e) => { s.showControls = e.target.checked; save(); };
