@@ -8,7 +8,7 @@ const KEY = 'grade2k.official.v1';
 let cache = null;
 const read = () => { if (cache) return cache; try { cache = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { cache = null; } return cache; };
 
-const toBuild = (r) => ({
+export const toBuild = (r) => ({
   id: r.id, official: true, owner: r.owner || '', level: r.level || 1,
   name: r.name || '', nickname: r.nickname || '', number: r.number ?? 0, position: r.position,
   heightIn: r.height_in, wingspanIn: r.wingspan_in || r.height_in, weightLb: r.weight_lb, hand: r.hand || 'Right',

@@ -104,7 +104,8 @@ export async function renderPlayerPage(app, m) {
         <div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap">
           <div class="ovr" style="color:${ovrColor(r.overall)};font-size:48px;font-weight:900">${r.overall}<small style="font-size:14px"> OVR</small></div>
           <div><h2 style="margin:0">${nameOf(r)} <span class="muted">#${r.number}</span></h2>
-            <div class="muted">${esc(r.position)} · ${esc(r.archetype || '')} · ${Math.floor(r.height_in / 12)}'${r.height_in % 12}" · ${r.weight_lb} lb · Owner: ${esc(r.owner || '')}</div>
+            <div class="muted">${esc(r.position)} · ${esc(r.archetype || '')} · ${Math.floor(r.height_in / 12)}'${r.height_in % 12}" · ${r.weight_lb} lb · Owner: ${r.user_id ? `<a href="#/user/${esc(r.user_id)}">${esc(r.owner || 'Player')}</a>` : esc(r.owner || '')}</div>
+            ${r.user_id && getMode() === 'cloud' ? `<div style="margin-top:8px"><button class="btn small primary" data-nav="#/user/${esc(r.user_id)}">👤 ${esc(r.owner || 'Owner')}'s profile · Add Friend</button></div>` : ''}
             ${(r.badges || []).length ? `<div class="muted" style="font-size:13px;margin-top:6px">${r.badges.map(b => `${esc(b.name)} (${esc(b.tier)})`).join(' · ')}</div>` : ''}</div>
         </div>
       </div>
@@ -116,6 +117,7 @@ export async function renderPlayerPage(app, m) {
         ${box('Points', r.best_pts)}${box('Rebounds', r.best_reb)}${box('Assists', r.best_ast)}${box('Steals', r.best_stl)}${box('Blocks', r.best_blk)}${box('3PT made', r.best_tpm)}
       </div></div>
       <div class="panel"><h2>Recent games</h2>${gamesTable(games, false)}</div>`;
+    bindNav($('#body', app));
   } catch (e) { $('#body', app).innerHTML = failBox(e); }
 }
 

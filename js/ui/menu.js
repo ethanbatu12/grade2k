@@ -9,6 +9,7 @@ import { playerCard, esc, bindNav } from './common.js';
 const ITEMS = [
   { label: 'Play Now',              nav: '#/play' },
   { label: 'Play Online',           nav: '#/online' },
+  { label: 'Friends',               nav: '#/friends', online: true, signedIn: true },
   { label: 'MyPLAYER',              nav: '#/myplayer' },
   { label: 'Profile & Level',       nav: '#/profile' },
   { label: 'Player Database',       nav: '#/db' },
@@ -35,7 +36,7 @@ export async function renderMenu(app) {
     <nav class="menu-left">
       <h1 class="wordmark"><span class="g">GRADE</span> <span class="k">2K</span></h1>
       <p class="tag">Your class. Your ratings. Your court.</p>
-      ${ITEMS.filter(it => (!it.online || isConfigured()) && (it.nav !== '#/create' || canCreatePlayers())).map((it, i) => it.soon
+      ${ITEMS.filter(it => (!it.online || isConfigured()) && (!it.signedIn || getMode() === 'cloud') && (it.nav !== '#/create' || canCreatePlayers())).map((it, i) => it.soon
         ? `<button class="menu-item disabled" aria-disabled="true" title="${esc(it.soon)}">${esc(it.label)} <span class="pill soon">${esc(it.soon)}</span></button>`
         : `<button class="menu-item" data-nav="${it.nav}" ${i === 0 ? 'autofocus' : ''}>${esc(it.label)}</button>`).join('')}
       <div class="menu-foot">Stage 1 · ${count} player${count === 1 ? '' : 's'} · ${online ? 'saved to your Supabase account' : 'saved in this browser only'}</div>
@@ -69,5 +70,14 @@ export async function renderMenu(app) {
     const { mountHero } = await import('../game/hero.js');
     dispose = mountHero(document.getElementById('hero'));
   } catch (e) { console.warn('Hero 3D unavailable', e); }
-  return () => { dispose?.(); offSync(); };
+  // Friends: online count + requests / invites waiting
+  let offSocial = null;
+  if (online) import('../cloud/friends.js').then(({ onSocial }) => {
+    offSocial = onSocial((st) => {
+      const b = app.querySelector('.menu-item[data-nav="#/friends"]'); if (!b) return;
+      const on = st.friends.filter(f => f.status !== 'offline').length, waiting = st.requests.filter(r => r.incoming).length + st.invites.length;
+      b.innerHTML = `Friends${on ? ` <span class="pill on-pill">${on} online</span>` : ''}${waiting ? ` <span class="badge-n">${waiting}</span>` : ''}`;
+    });
+  });
+  return () => { dispose?.(); offSync(); offSocial?.(); };
 }

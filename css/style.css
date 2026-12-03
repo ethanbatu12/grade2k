@@ -352,3 +352,46 @@ table.box td, table.box th { padding: 5px 6px; }
 table.box tr.mine td { background: rgba(255,154,60,.12); }
 .gameover .panel { max-width: min(880px, 94vw); }
 .ntag .pnum { display: inline-block; min-width: 16px; margin-right: 5px; padding: 1px 4px; border-radius: 4px; background: #fbbf24; color: #160800; text-align: center; font-weight: 800; }
+
+/* ---------- friends / social ---------- */
+.social .social-head { padding: 10px; }
+.social .seg button { padding: 9px 0; font-size: 14px; }
+.cnt { font-size: 11px; opacity: .8; margin-left: 4px; }
+.cnt.hot:not(:empty) { background: #ef4444; color: #fff; border-radius: 999px; padding: 1px 7px; opacity: 1; }
+h2.sec { display: flex; gap: 8px; align-items: baseline; font-size: 16px; text-transform: uppercase; letter-spacing: .06em; margin: 0 0 10px; }
+.friend-list { display: flex; flex-direction: column; gap: 6px; }
+.friend-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; background: var(--bg2); border: 1px solid var(--line); }
+.friend-row:hover { border-color: #2f4470; }
+.friend-list.compact .friend-row { padding: 8px 10px; }
+.fr-main { flex: 1; min-width: 0; }
+.fr-name { font-weight: 800; color: var(--text); text-decoration: none; font-size: 15px; }
+.fr-name:hover { color: var(--accent2); }
+.fr-status { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.fr-status.online, .fr-status.lobby { color: #4ade80; }
+.fr-status.game { color: #fbbf24; }
+.dot { width: 11px; height: 11px; border-radius: 50%; background: #64748b; flex: none; box-shadow: 0 0 0 3px rgba(100,116,139,.15); }
+.dot.online, .dot.lobby { background: #22c55e; box-shadow: 0 0 0 3px rgba(34,197,94,.18), 0 0 10px rgba(34,197,94,.6); }
+.dot.game { background: #f59e0b; box-shadow: 0 0 0 3px rgba(245,158,11,.18), 0 0 10px rgba(245,158,11,.5); }
+.avatar-dot { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--panel2); font-weight: 800; flex: none; }
+.btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+.btn.ghost:hover { color: #f87171; }
+.badge-n { background: #ef4444; color: #fff; border-radius: 999px; padding: 1px 8px; font-size: 12px; margin-left: 6px; }
+.on-pill { background: rgba(34,197,94,.15) !important; color: #4ade80 !important; font-size: 11px; }
+.mode-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.profile-hero { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; background: linear-gradient(135deg, color-mix(in srgb, var(--c1) 35%, var(--panel)) 0%, var(--panel) 70%); }
+.char-stage { width: 220px; height: 260px; border-radius: 14px; background: radial-gradient(circle at 50% 80%, rgba(255,255,255,.08), transparent 65%); display: grid; place-items: center; flex: none; }
+.ph-info { flex: 1; min-width: 240px; display: flex; flex-direction: column; gap: 8px; }
+.ph-name { font: 900 34px/1 var(--display, var(--body)); letter-spacing: .02em; }
+.ph-build .ovr { font-weight: 900; font-size: 22px; }
+.ph-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+/* notifications */
+.notify-stack { position: fixed; top: 72px; right: 14px; z-index: 70; display: flex; flex-direction: column; gap: 10px; width: min(360px, calc(100vw - 28px)); pointer-events: none; }
+.notify { pointer-events: auto; display: flex; gap: 10px; align-items: flex-start; padding: 12px 12px 12px 14px; border-radius: 14px; background: rgba(13,20,36,.96); border: 1px solid var(--line); box-shadow: 0 14px 40px rgba(0,0,0,.5); animation: notifyIn .25s ease-out; }
+.notify.invite { border-color: var(--accent); box-shadow: 0 14px 40px rgba(0,0,0,.5), 0 0 0 1px rgba(255,122,26,.35), 0 0 24px rgba(255,122,26,.25); }
+.notify .ni { font-size: 22px; line-height: 1; }
+.notify .nb { flex: 1; min-width: 0; font-size: 14px; }
+.notify .nb .muted { font-size: 12px; margin-top: 2px; }
+.notify .na { display: flex; gap: 6px; margin-top: 8px; }
+.notify .nx { background: none; border: 0; color: var(--muted); font-size: 18px; cursor: pointer; line-height: 1; }
+@keyframes notifyIn { from { transform: translateY(-8px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (max-width: 600px) { .char-stage { width: 100%; height: 220px; } .ph-name { font-size: 26px; } .friend-row { flex-wrap: wrap; } }

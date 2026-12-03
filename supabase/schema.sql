@@ -490,3 +490,5 @@ language sql stable security definer set search_path = public as $$
     'points', (select coalesce(sum(pts), 0) from public.games));
 $$;
 grant execute on function public.global_totals() to anon, authenticated;
+
+-- Friends, online status and game invites live in supabase/friends.sql (run it after this file).

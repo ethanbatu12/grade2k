@@ -303,14 +303,14 @@ export class GameSim {
     if (a.action && (a.action.type === 'move' || a.action.type === 'pass')) wantYaw = a.facing; // the move script / pass steers
     else if (a.action) wantYaw = Math.atan2(hoop.x - a.pos.x, hoop.z - a.pos.z);
     else if (a.posting) wantYaw = Math.atan2(a.pos.x - hoop.x, a.pos.z - hoop.z); // back to the basket
-    else if (cmd.face != null) wantYaw = cmd.face; // shift lock
+    else if (cmd.face != null) wantYaw = cmd.face; // shift lock (also while sliding in stance)
     else if (a.defending) wantYaw = a.facing; // stay square and slide
     else if (len2(a.vel.x, a.vel.z) > 0.4) wantYaw = Math.atan2(a.vel.x, a.vel.z);
     let dy = wantYaw - a.facing;
     while (dy > Math.PI) dy -= 2 * Math.PI;
     while (dy < -Math.PI) dy += 2 * Math.PI;
     // shift lock snaps you to the camera direction (fully locked); otherwise turn smoothly
-    const locked = cmd.face != null && !a.action && !a.posting && !a.defending;
+    const locked = cmd.face != null && !a.action && !a.posting;
     a.facing += locked ? dy : dy * Math.min(1, dt * (a.action ? 14 : a.posting ? 8 : 10));
 
     // integrate

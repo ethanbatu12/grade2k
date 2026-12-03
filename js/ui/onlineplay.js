@@ -28,6 +28,32 @@ function myBuild(playerId) {
 }
 const myName = () => (getProfile().displayName || '').trim() || prefs().name || '';
 
+/** Make sure this browser has a lobby name and a player to bring (yours, or an official one). Returns false if none. */
+export async function prepareOnline() {
+  const pr = prefs();
+  if (!myName()) savePrefs({ name: (getSyncUser()?.email || 'Player').split('@')[0].slice(0, 20) });
+  if (pr.playerId && playable(pr.playerId)) return true;
+  const mine = getMyPlayerId() && getPlayer(getMyPlayerId()) ? getMyPlayerId() : getPlayers()[0]?.id;
+  if (mine) { savePrefs({ playerId: mine }); return true; }
+  const off = await loadOfficialPlayers();
+  if (off[0]) { savePrefs({ playerId: off[0].id }); return true; }
+  return false;
+}
+/** Host a new room (or reuse the one I'm hosting) for `mode` and go to its lobby. Returns the room code. */
+export async function hostRoomFor(mode) {
+  const room = currentRoom();
+  if (room && room.isHost()) {
+    if (room.me().cfg?.mode !== mode) await room.setMe({ cfg: { ...room.me().cfg, mode } });
+    if (location.hash !== `#/room/${room.code}`) location.hash = `#/room/${room.code}`;
+    return room.code;
+  }
+  if (room) await room.leave();
+  const code = newCode();
+  sessionStorage.setItem('grade2k.roomIntent', JSON.stringify({ host: true, mode }));
+  location.hash = `#/room/${code}`;
+  return code;
+}
+
 // ---------------- online menu ----------------
 export function renderOnlineMenu(app) {
   if (!isConfigured()) {
@@ -140,10 +166,24 @@ export async function renderLobby(app, m) {
   // first time in: join the emptier team
   if (!existing) {
     await new Promise(r => setTimeout(r, 600));
+    if (!room.isHost()) {
+      // wait a moment for the host to show up, then make sure there's room for me
+      for (let i = 0; i < 8 && !room.host(); i++) await new Promise(r => setTimeout(r, 300));
+      const host = room.host(), others = room.members().filter(x => x.cid !== room.cid);
+      const n = MODES[host?.cfg?.mode] || 1;
+      const why = !host ? 'The host left — this match is closed.'
+        : host.playing ? 'That game already started. Ask your friend to invite you again after it ends.'
+        : others.length >= n * 2 ? `That ${host.cfg?.mode || ''} match is full.` : null;
+      if (why) {
+        await room.leave();
+        app.innerHTML = `<div class="screen">${topbar(`Room ${code}`)}<div class="panel empty"><h2>Can't join</h2><p class="muted">${esc(why)}</p><button class="btn" data-nav="#/online">Back</button> <button class="btn" data-nav="#/friends">Friends</button></div></div>`;
+        bindNav(app); return;
+      }
+    }
     const ms = room.members().filter(x => x.cid !== room.cid);
     const t0 = ms.filter(x => x.team === 0).length, t1 = ms.filter(x => x.team === 1).length;
     if (!room.isHost()) await room.setMe({ team: t0 <= t1 ? 0 : 1 });
-  } else await room.setMe({ ready: false, build: myBuild(room.me().playerId), playerId: room.me().playerId });
+  } else await room.setMe({ ready: false, playing: false, build: myBuild(room.me().playerId), playerId: room.me().playerId });
 
   const cfgOf = () => room.host()?.cfg || { mode: '1v1', to: 11, quarterLen: 150, diff: 'pro', cpuFill: true };
   let alive = true;
@@ -168,7 +208,7 @@ export async function renderLobby(app, m) {
       ${team(t).map(card).join('')}${Array.from({ length: Math.max(0, n - team(t).length) }, () => `<div class="lobby-player empty">${cfg.cpuFill ? '🤖 CPU will fill this spot' : 'Open spot'}</div>`).join('')}</div>`;
     app.innerHTML = `
     <div class="screen">
-      ${topbar(`Room ${code}`, '<button class="btn small" id="leave">Leave room</button>')}
+      ${topbar(`Room ${code}`, `${getSyncUser() ? '<button class="btn small primary" id="invite">+ Invite friends</button> ' : ''}<button class="btn small" id="leave">Leave room</button>`)}
       <div class="panel">
         <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
           <div><div class="muted" style="font-size:12px">ROOM CODE</div><div class="room-code">${code}</div></div>
@@ -196,6 +236,7 @@ export async function renderLobby(app, m) {
     bindNav(app);
     $('#copy', app).onclick = () => { navigator.clipboard?.writeText(link).then(() => toast('Invite link copied'), () => { $('#link', app).select(); toast('Press Cmd+C to copy'); }); };
     $('#leave', app).onclick = async () => { await room.leave(); location.hash = '#/online'; };
+    $('#invite', app)?.addEventListener('click', () => import('./social.js').then(m => m.inviteFriendsModal(code, cfgOf().mode)));
     $('#switch', app).onclick = () => room.setMe({ team: room.me().team ? 0 : 1, ready: false });
     $('#ready', app)?.addEventListener('click', () => room.setMe({ ready: !room.me().ready }));
     const setCfg = (patch) => room.setMe({ cfg: { ...cfgOf(), ...patch } });
@@ -209,8 +250,14 @@ export async function renderLobby(app, m) {
   const offMembers = room.on('members', draw);
   const offStart = room.on('start', (g) => { room.game = g; location.hash = '#/online/play'; });
   const offLeft = room.on('left', (msg) => { if (msg.host && !room.isHost()) { toast('The host closed the room'); room.leave(); location.hash = '#/online'; } });
+  // the host's tab closed or lost connection (no "left" message): give it a few seconds, then close the lobby
+  let noHostT = null;
+  const offHostWatch = room.on('members', () => {
+    if (room.isHost() || room.host()) { clearTimeout(noHostT); noHostT = null; return; }
+    if (!noHostT) noHostT = setTimeout(() => { if (alive && !room.host()) { toast('The host left — the lobby closed'); room.leave(); location.hash = '#/online'; } }, 5000);
+  });
   draw();
-  return () => { alive = false; offMembers(); offStart(); offLeft(); };
+  return () => { alive = false; clearTimeout(noHostT); offMembers(); offStart(); offLeft(); offHostWatch(); };
 }
 
 async function hostStart(room) {
@@ -239,6 +286,7 @@ async function hostStart(room) {
   }
   const game = { mode: cfg.mode, roster, config: { to: cfg.to, quarterLen: cfg.quarterLen, diff: cfg.diff }, matchKey: `${room.code}-${Date.now().toString(36)}` };
   room.game = game;
+  await room.setMe({ playing: true });
   await room.send('start', game);
   location.hash = '#/online/play';
 }

@@ -375,6 +375,9 @@ export async function startTeamGame(app, opts) {
       if (Math.hypot(want.x - a.pos.x, want.z - a.pos.z) > 2.5) a.pos = want;
       else a.pos = { x: a.pos.x + (want.x - a.pos.x) * k, y: a.pos.y + (want.y - a.pos.y) * k, z: a.pos.z + (want.z - a.pos.z) * k };
     }
+    // shift lock: my own player faces where my camera aims immediately (the host catches up a moment later)
+    const mine = me();
+    if (myCmd.face != null && !mine.action && !mine.posting && !mine.stumble) mine.facing = myCmd.face;
     const b = sim.ball;
     if (b._tgt) {
       if (b.heldBy) { const h = sim.actorById(b.heldBy); b.pos = h ? { x: b._tgt.x + (h.pos.x - h._tgt.x), y: b._tgt.y, z: b._tgt.z + (h.pos.z - h._tgt.z) } : b._tgt; }

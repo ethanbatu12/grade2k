@@ -10,6 +10,8 @@ import { renderLogin } from './ui/login.js';
 import { confirmModal } from './ui/common.js';
 import { renderRescue } from './ui/rescue.js';
 import { renderOnlineMenu, renderLobby, renderOnlineGame } from './ui/onlineplay.js';
+import { renderFriends, renderUserPage } from './ui/friends.js';
+import { mountSocial } from './ui/social.js';
 import { renderProfile } from './ui/profile.js';
 import { renderMixamo } from './ui/mixamo.js';
 import { renderGlobal, renderPlayerPage, renderAdmin, renderResetPassword } from './ui/online.js';
@@ -27,6 +29,8 @@ const routes = [
   [/^#\/reset-password$/, renderResetPassword],
   [/^#\/rescue$/, renderRescue],
   [/^#\/online$/, renderOnlineMenu],
+  [/^#\/friends$/, renderFriends],
+  [/^#\/user\/([0-9a-f-]{36})$/, renderUserPage],
   [/^#\/room\/([A-Za-z0-9]{4,6})$/, renderLobby],
   [/^#\/online\/play$/, renderOnlineGame],
   [/^#?\/?$/, renderMenu],
@@ -104,4 +108,5 @@ async function boot() {
   }
   route();
 }
+mountSocial(); // friend-request / game-invite pop-ups on every screen
 boot();

@@ -145,10 +145,12 @@ export async function flushNow() {
  * guest players into the account (only asked when the account has nothing yet).
  */
 export async function startSync(u, { askImport } = {}) {
-  stopSync();
+  stopSync(true);
   user = u;
   setNamespace(u.id);
   setStatus('loading');
+  // friends + online status (supabase/friends.sql)
+  import('./friends.js').then(m => m.startSocial(u)).catch(e => console.warn('friends', e));
   let remote = null, ids = [];
   try {
     [remote, ids] = await Promise.all([loadSave(u.id), myPublishedIds(u.id)]);
@@ -188,7 +190,8 @@ export async function startSync(u, { askImport } = {}) {
 
 export function flush() { if (user && timer) upload(); }
 
-export function stopSync() {
+export function stopSync(keepSocial = false) {
+  if (!keepSocial && user) import('./friends.js').then(m => m.stopSocial()).catch(() => {});
   if (unsub) unsub();
   unsub = null;
   clearTimeout(timer); clearTimeout(retry);
