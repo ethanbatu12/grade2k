@@ -1,0 +1,11 @@
+{
+  "name": "grade2k",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Grade 2K — a browser basketball game with custom players, 1v1 vs CPU and online accounts.",
+  "type": "module",
+  "scripts": {
+    "dev": "python3 serve.py 8420",
+    "start": "python3 serve.py 8420"
+  }
+}

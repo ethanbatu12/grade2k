@@ -1,0 +1,169 @@
+// Online pages backed by the central Supabase project:
+//   #/global        — global leaderboards, totals, searchable player database
+//   #/player/<id>   — a player's public profile (career, records, recent games)
+//   #/admin         — admin dashboard (only for accounts listed in public.admins)
+//   #/reset-password — set a new password after clicking the email link
+import { topbar, bindNav, esc, $, toast, ovrColor } from './common.js';
+import { isConfigured, getMode, leaderboard, searchPlayers, playerCard, recentGames, globalTotals, isAdmin, adminAccounts, playersOf, setNewPassword } from '../cloud/cloud.js';
+
+const pct = (m, a) => (a ? `${((m / a) * 100).toFixed(1)}%` : '—');
+const ppg = (r) => (r.games + r.sessions ? (r.pts / (r.games + r.sessions)).toFixed(1) : '0.0');
+const when = (t) => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const nameOf = (r) => esc(r.nickname || r.name || 'Player');
+
+function needOnline(app, title) {
+  if (isConfigured()) return false;
+  app.innerHTML = `<div class="screen">${topbar(title)}<div class="panel empty"><h2>Online isn't switched on yet</h2><p class="muted">This copy of the game isn't connected to the central database.</p></div></div>`;
+  bindNav(app);
+  return true;
+}
+const failBox = (e) => `<div class="panel"><p class="muted">Couldn't load from the server: ${esc(e.message || e)}</p></div>`;
+
+const gameRow = (g, showPlayer = true) => `<tr>
+  <td>${when(g.created_at)}</td>
+  ${showPlayer ? `<td><a href="#/player/${esc(g.player_id)}">${esc(g.player_name)}</a></td>` : ''}
+  <td>${g.mode === '1v1' ? `1v1 vs ${esc(g.opponent || 'CPU')}` : g.mode === 'defender' ? 'vs Defender' : 'Shootaround'}</td>
+  <td>${g.mode === '1v1' ? `<b style="color:${g.won ? '#4ade80' : '#f87171'}">${g.won ? 'W' : 'L'}</b> ${g.team_score}-${g.opp_score}${g.forfeit ? ' (quit)' : ''}` : '—'}</td>
+  <td>${g.pts}</td><td>${g.fgm}/${g.fga}</td><td>${g.tpm}/${g.tpa}</td><td>${g.reb}</td><td>${g.stl}</td><td>${g.blk}</td></tr>`;
+const gamesTable = (games, showPlayer = true) => games.length
+  ? `<div class="table-scroll"><table class="tbl"><thead><tr><th>When</th>${showPlayer ? '<th>Player</th>' : ''}<th>Mode</th><th>Result</th><th>PTS</th><th>FG</th><th>3PT</th><th>REB</th><th>STL</th><th>BLK</th></tr></thead><tbody>${games.map(g => gameRow(g, showPlayer)).join('')}</tbody></table></div>`
+  : '<p class="muted" style="margin:0">No games yet.</p>';
+
+// ---------------- global leaderboards + player search ----------------
+const BOARDS = [
+  ['overall', 'Top Overall'], ['pts', 'Career Points'], ['reb', 'Rebounds'], ['ast', 'Assists'],
+  ['wins', '1v1 Wins'], ['tpm', '3PT Made'], ['stl', 'Steals'], ['blk', 'Blocks'], ['best_pts', 'Best Game (PTS)'],
+];
+
+export async function renderGlobal(app) {
+  if (needOnline(app, 'Global Leaderboards')) return;
+  let stat = 'overall';
+  app.innerHTML = `
+  <div class="screen">
+    ${topbar('Global Leaderboards')}
+    <div class="panel" id="totals"><p class="muted" style="margin:0">Loading…</p></div>
+    <div class="panel">
+      <div class="seg" id="boards" style="flex-wrap:wrap;margin-bottom:12px">${BOARDS.map(([k, l]) => `<button data-s="${k}" class="${k === stat ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <div id="board"></div>
+    </div>
+    <div class="panel">
+      <h2>Find a player</h2>
+      <input class="input" id="q" placeholder="Search by name, nickname, owner, archetype or position (PG, SG…)" maxlength="40">
+      <div id="results" style="margin-top:12px"></div>
+    </div>
+  </div>`;
+  bindNav(app);
+
+  const table = (rows, highlight) => rows.length ? `<div class="table-scroll"><table class="tbl"><thead><tr><th>#</th><th>Player</th><th>Owner</th><th>OVR</th><th>GP</th><th>W-L</th><th>PPG</th><th>PTS</th><th>REB</th><th>AST</th><th>FG%</th><th>3PT%</th></tr></thead><tbody>
+    ${rows.map((r, i) => `<tr class="clickable" data-id="${esc(r.id)}">
+      <td>${i + 1}</td><td><b>${nameOf(r)}</b> <span class="muted">${esc(r.position)} · ${esc(r.archetype || '')}</span></td><td>${esc(r.owner || '')}</td>
+      <td style="color:${ovrColor(r.overall)};font-weight:800">${r.overall}</td><td>${r.games + r.sessions}</td><td>${r.wins}-${r.losses}</td><td>${ppg(r)}</td>
+      ${['pts', 'reb', 'ast'].map(k => `<td${k === highlight ? ' style="font-weight:800"' : ''}>${r[k]}</td>`).join('')}
+      <td>${pct(r.fgm, r.fga)}</td><td>${pct(r.tpm, r.tpa)}</td></tr>`).join('')}
+    </tbody></table></div>` : '<p class="muted" style="margin:0">No players online yet.</p>';
+  const wire = (root) => root.querySelectorAll('[data-id]').forEach(tr => tr.onclick = () => { location.hash = `#/player/${tr.dataset.id}`; });
+
+  const loadBoard = async () => {
+    const el = $('#board', app); el.innerHTML = '<p class="muted" style="margin:0">Loading…</p>';
+    try { el.innerHTML = table(await leaderboard(stat), stat); wire(el); } catch (e) { el.innerHTML = failBox(e); }
+  };
+  $('#boards', app).onclick = (e) => {
+    const b = e.target.closest('[data-s]'); if (!b) return;
+    stat = b.dataset.s; app.querySelectorAll('#boards button').forEach(x => x.classList.toggle('on', x === b)); loadBoard();
+  };
+  let t = null;
+  const search = async () => {
+    const el = $('#results', app);
+    try { el.innerHTML = table(await searchPlayers($('#q', app).value)); wire(el); } catch (e) { el.innerHTML = failBox(e); }
+  };
+  $('#q', app).oninput = () => { clearTimeout(t); t = setTimeout(search, 250); };
+
+  globalTotals().then(tot => {
+    const x = Array.isArray(tot) ? tot[0] : tot;
+    $('#totals', app).innerHTML = `<div class="stat-strip">${[['Accounts', x.accounts], ['Players', x.players], ['1v1 games', x.games], ['All games', x.sessions], ['Points scored', x.points]]
+      .map(([l, v]) => `<div><b style="font-size:24px">${Number(v || 0).toLocaleString()}</b><div class="muted" style="font-size:12px">${l}</div></div>`).join('')}</div>`;
+  }).catch(e => { $('#totals', app).innerHTML = `<p class="muted" style="margin:0">${esc(e.message)}</p>`; });
+  loadBoard(); search();
+  return () => clearTimeout(t);
+}
+
+// ---------------- public player profile ----------------
+export async function renderPlayerPage(app, m) {
+  if (needOnline(app, 'Player')) return;
+  const id = m[1];
+  app.innerHTML = `<div class="screen">${topbar('Player Profile', '<button class="btn small" data-nav="#/global">Leaderboards</button>')}<div id="body"><div class="panel"><p class="muted" style="margin:0">Loading…</p></div></div></div>`;
+  bindNav(app);
+  try {
+    const [r, games] = await Promise.all([playerCard(id), recentGames({ playerId: id, limit: 20 })]);
+    if (!r) { $('#body', app).innerHTML = '<div class="panel empty"><h2>Player not found</h2></div>'; return; }
+    const gp = r.games + r.sessions;
+    const box = (l, v) => `<div><b style="font-size:22px">${v}</b><div class="muted" style="font-size:12px">${l}</div></div>`;
+    $('#body', app).innerHTML = `
+      <div class="panel" style="--c1:${esc(r.appearance?.jersey || '#1d4ed8')}">
+        <div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap">
+          <div class="ovr" style="color:${ovrColor(r.overall)};font-size:48px;font-weight:900">${r.overall}<small style="font-size:14px"> OVR</small></div>
+          <div><h2 style="margin:0">${nameOf(r)} <span class="muted">#${r.number}</span></h2>
+            <div class="muted">${esc(r.position)} · ${esc(r.archetype || '')} · ${Math.floor(r.height_in / 12)}'${r.height_in % 12}" · ${r.weight_lb} lb · Owner: ${esc(r.owner || '')}</div>
+            ${(r.badges || []).length ? `<div class="muted" style="font-size:13px;margin-top:6px">${r.badges.map(b => `${esc(b.name)} (${esc(b.tier)})`).join(' · ')}</div>` : ''}</div>
+        </div>
+      </div>
+      <div class="panel"><h2>Career</h2><div class="stat-strip">
+        ${box('Games', gp)}${box('1v1 W-L', `${r.wins}-${r.losses}`)}${box('PPG', ppg(r))}${box('Points', r.pts)}${box('Rebounds', r.reb)}${box('Assists', r.ast)}
+        ${box('Steals', r.stl)}${box('Blocks', r.blk)}${box('FG%', pct(r.fgm, r.fga))}${box('3PT%', pct(r.tpm, r.tpa))}${box('FT%', pct(r.ftm, r.fta))}${box('Greens', r.greens)}${box('Dunks', r.dunks)}
+      </div></div>
+      <div class="panel"><h2>Personal records</h2><div class="stat-strip">
+        ${box('Points', r.best_pts)}${box('Rebounds', r.best_reb)}${box('Assists', r.best_ast)}${box('Steals', r.best_stl)}${box('Blocks', r.best_blk)}${box('3PT made', r.best_tpm)}
+      </div></div>
+      <div class="panel"><h2>Recent games</h2>${gamesTable(games, false)}</div>`;
+  } catch (e) { $('#body', app).innerHTML = failBox(e); }
+}
+
+// ---------------- admin dashboard ----------------
+export async function renderAdmin(app) {
+  if (needOnline(app, 'Admin')) return;
+  app.innerHTML = `<div class="screen">${topbar('Admin Dashboard')}<div id="body"><div class="panel"><p class="muted" style="margin:0">Checking access…</p></div></div></div>`;
+  bindNav(app);
+  if (getMode() !== 'cloud' || !(await isAdmin())) {
+    $('#body', app).innerHTML = '<div class="panel empty"><h2>Admins only</h2><p class="muted">This page is only for the game\'s owner.</p></div>';
+    return;
+  }
+  try {
+    const [tot, accounts, games] = await Promise.all([globalTotals(), adminAccounts(), recentGames({ limit: 40 })]);
+    const x = Array.isArray(tot) ? tot[0] : tot;
+    $('#body', app).innerHTML = `
+      <div class="panel"><div class="stat-strip">${[['Accounts', x.accounts], ['Players', x.players], ['1v1 games', x.games], ['All games', x.sessions], ['Points scored', x.points]]
+        .map(([l, v]) => `<div><b style="font-size:24px">${Number(v || 0).toLocaleString()}</b><div class="muted" style="font-size:12px">${l}</div></div>`).join('')}</div></div>
+      <div class="panel"><h2>All accounts (${accounts.length})</h2>
+        <div class="table-scroll"><table class="tbl"><thead><tr><th>Display name</th><th>Email</th><th>Joined</th><th>Last sign-in</th><th>Players</th><th>Games</th><th></th></tr></thead><tbody>
+        ${accounts.map(a => `<tr><td>${esc(a.display_name || '')}</td><td>${esc(a.email || '')}</td><td>${a.created_at ? when(a.created_at) : '—'}</td><td>${a.last_sign_in_at ? when(a.last_sign_in_at) : '—'}</td>
+          <td>${a.players ?? '—'}</td><td>${a.games ?? '—'}</td><td><button class="btn small" data-u="${esc(a.id)}">Players</button></td></tr><tr class="sub" id="u_${esc(a.id)}" hidden><td colspan="7"></td></tr>`).join('')}
+        </tbody></table></div></div>
+      <div class="panel"><h2>Recent games</h2>${gamesTable(games)}</div>`;
+    $('#body', app).querySelectorAll('[data-u]').forEach(b => b.onclick = async () => {
+      const row = document.getElementById(`u_${b.dataset.u}`); const cell = row.firstElementChild;
+      row.hidden = !row.hidden; if (row.hidden) return;
+      cell.innerHTML = '<span class="muted">Loading…</span>';
+      try {
+        const ps = await playersOf(b.dataset.u);
+        cell.innerHTML = ps.length ? ps.map(p => `<a href="#/player/${esc(p.id)}">${nameOf(p)}</a> <span class="muted">${p.overall} OVR · ${p.games + p.sessions} GP · ${p.pts} PTS · ${p.wins}-${p.losses}</span>`).join('<br>') : '<span class="muted">No players.</span>';
+      } catch (e) { cell.textContent = e.message; }
+    });
+  } catch (e) { $('#body', app).innerHTML = failBox(e); }
+}
+
+// ---------------- set a new password (from the reset email) ----------------
+export function renderResetPassword(app) {
+  app.innerHTML = `
+  <div class="login-wrap"><div class="panel login-card">
+    <h2 style="margin-top:0">Choose a new password</h2>
+    <form id="f"><div class="field"><label for="pw">New password</label><input class="input" id="pw" type="password" minlength="6" required autocomplete="new-password"></div>
+    <p class="login-msg" id="msg" role="status"></p>
+    <button class="btn primary" style="width:100%">Save password</button></form>
+  </div></div>`;
+  $('#f', app).onsubmit = async (e) => {
+    e.preventDefault();
+    const msg = $('#msg', app);
+    try { await setNewPassword($('#pw', app).value); toast('Password updated'); location.hash = '#/'; }
+    catch (err) { msg.textContent = err.message; msg.className = 'login-msg err'; }
+  };
+}

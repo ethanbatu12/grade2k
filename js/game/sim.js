@@ -1,0 +1,948 @@
+// GameSim: the authoritative game state. It knows nothing about rendering, the DOM or the keyboard.
+// Each tick it takes one input command per actor (see input.js for the command shape) and advances
+// the world at a fixed rate. That makes it the seam for later stages:
+//   - Stage 2 CPU players: an AI module produces the same commands.
+//   - Online play: commands come from the network; snapshot() can be sent to clients.
+import { COURT, HOOP, HOOPS, BALL, GRAVITY, BALL_SUBSTEPS, PLAYER_BOUNDS, SOLID_BOXES } from './constants.js';
+import { stepBall } from './physics.js';
+import { DRIBBLE_MOVES, LAYUP_PACKAGES, DUNK_PACKAGES } from '../data/levels.js';
+import { calcOverall } from '../data/attributes.js';
+import { buildProfile, shotZone, meterFor, baseChance, gradeTiming, finalChance, solveLaunch, solveApex, aimPoint, arcFor, coverageLabel } from './ratings.js';
+
+const v3 = (x = 0, y = 0, z = 0) => ({ x, y, z });
+const len2 = (x, z) => Math.hypot(x, z);
+const FT_SPOT = (hoop) => ({ x: hoop.x - hoop.side * (COURT.ftFromBaseline - COURT.hoopFromBaseline + 0.25), z: 0 });
+
+export const EMPTY_COMMAND = () => ({ moveX: 0, moveZ: 0, sprint: false, jump: false, shoot: false, finish: false, freeThrow: false, defend: false, steal: false, post: false, move: null, face: null });
+
+// Post moves (hold R with the ball near the basket, then a move key). post: true = strength/size drive them.
+export const POST_MOVES = {
+  dropstep: { name: 'Drop Step',   dur: 0.42, burst: 1.25, switchHand: false, ankle: 0.06, cd: 0.6, protect: 0.6, post: true },
+  postspin: { name: 'Post Spin',   dur: 0.50, burst: 1.1,  switchHand: false, ankle: 0.05, cd: 0.6, protect: 0.5, post: true },
+  shimmy:   { name: 'Shimmy Fake', dur: 0.42, burst: 0,    switchHand: false, ankle: 0,    cd: 0.5, protect: 0.7, post: true },
+  // Euro step (Q with the ball): one step one way, then a long step the other way into the paint
+  euro:     { name: 'Euro Step',   dur: 0.52, burst: 1.05, switchHand: false, ankle: 0,    cd: 0.6, protect: 0.7 },
+};
+const MOVES = { ...DRIBBLE_MOVES, ...POST_MOVES };
+// while posting up, the dribble-move keys become post moves
+const POST_KEYS = { cross: 'dropstep', spin: 'postspin', hesi: 'shimmy', btb: 'dropstep', btl: 'postspin' };
+
+export class GameSim {
+  constructor({ players, mode = 'shootaround', rng = Math.random, halfCourt = false }) {
+    this.mode = mode;
+    this.halfCourt = halfCourt; // 1v1: everyone attacks the right-hand hoop and stays on that half
+    this.rng = rng;
+    this.time = 0;
+    this.events = [];
+    this.actors = players.map((p, i) => this._makeActor(p, i));
+    this.ball = { pos: v3(), vel: v3(), spin: v3(), rot: v3(), heldBy: null, shot: null, noPickupUntil: 0, _inNet: false };
+    // Start: first actor at the top of the key facing the right hoop, holding the ball.
+    const a = this.actors[0];
+    a.pos = v3(HOOPS[1].x - 7.8, 0, 1.5);
+    a.facing = Math.atan2(HOOPS[1].x - a.pos.x, 0 - a.pos.z);
+    this._giveBall(a);
+  }
+
+  _makeActor(p, i) {
+    const prof = buildProfile(p);
+    // ball skills 0..1: handles mostly, plus speed with the ball and overall. Drives dribble speed,
+    // move timing, cooldowns, how tight the ball stays and how responsive the animation is.
+    const at = p.attributes || {};
+    const ovr = calcOverall(at, p.position);
+    const c01 = (v) => Math.max(0, Math.min(1, v));
+    prof.handle = c01(((at.ballHandle ?? 60) * 0.6 + (at.speedWithBall ?? 60) * 0.15 + ovr * 0.25 - 35) / 60);
+    prof.quick = c01(((at.speed ?? 60) * 0.4 + (at.acceleration ?? 60) * 0.6 - 35) / 60);
+    // post game: strength, size and weight first, touch around the rim second
+    prof.post = c01(((at.strength ?? 60) - 40) / 55 * 0.4 + ((p.heightIn ?? 76) - 70) / 14 * 0.25 + ((p.weightLb ?? 190) - 165) / 85 * 0.2 + ((at.closeShot ?? 60) - 40) / 55 * 0.15);
+    return {
+      id: p.id || `p${i}`,
+      team: p.team ?? i, // Stage 2 puts teammates on the same team
+      data: p,
+      prof,
+      pos: v3(), vel: v3(), facing: 0,
+      onGround: true, energy: 1,
+      action: null,
+      hasBall: false,
+      dribblePhase: 0, runPhase: 0,
+      prevShoot: false,
+      ftMode: false,
+      landT: 0,
+      stats: { pts: 0, fgm: 0, fga: 0, tpm: 0, tpa: 0, ftm: 0, fta: 0, greens: 0, dunks: 0, layups: 0, streak: 0, bestStreak: 0, reb: 0, stl: 0, blk: 0 },
+      stealCd: 0,
+      dribbleHand: p.hand === 'Left' ? -1 : 1, // 1 = right hand, -1 = left
+      moveCd: 0, chain: 0, chainUntil: -9, lastMoveEnd: -9, stumble: 0, stepbackUntil: -9,
+      pkgs: p.pkgs || { layup: 'standard', dunk: 'twohand' },
+    };
+  }
+
+  emit(type, data = {}) { this.events.push({ type, t: this.time, ...data }); }
+  drainEvents() { const e = this.events; this.events = []; return e; }
+
+  /** Nearest hoop by court half — the one you're attacking in Shootaround. */
+  targetHoop(actor) { return this.halfCourt || actor.pos.x >= 0 ? HOOPS[1] : HOOPS[0]; }
+
+  actorById(id) { return this.actors.find(a => a.id === id); }
+  holder() { return this.ball.heldBy ? this.actorById(this.ball.heldBy) : null; }
+
+  /** Info the HUD needs about what E would do right now. */
+  finishOption(actor) {
+    if (!actor.hasBall || actor.action || !actor.onGround) return null;
+    const h = this.targetHoop(actor);
+    const d = len2(h.x - actor.pos.x, h.z - actor.pos.z);
+    const floater = actor.pkgs?.layup === 'floater';
+    if (d > (floater ? 4.6 : 4.2) || d < 0.35) return null;
+    const speed = len2(actor.vel.x, actor.vel.z);
+    const a = actor.data.attributes;
+    const dunkRating = speed > 2 ? a.drivingDunk : a.standingDunk;
+    const canReach = actor.prof.reach + actor.prof.maxJump + (speed > 2 ? 0.1 : 0) >= HOOP.rimY + 0.12;
+    const dunk = canReach && dunkRating >= 45 && d < (speed > 2 ? 4.2 : 2.0);
+    if (!dunk && d < 0.8) return null; // too far under the rim to lay it up
+    return { kind: dunk ? 'dunk' : 'layup', dist: d };
+  }
+
+  /**
+   * How covered a shooter is: 0 = wide open .. 1 = smothered, from the closest opponent between
+   * the shooter and the hoop. Shootaround has no defenders yet (Stage 2), so it is 0 there.
+   */
+  coverage(actor) {
+    const hoop = this.targetHoop(actor);
+    let c = 0;
+    for (const o of this.actors) {
+      if (o === actor || o.team === actor.team) continue;
+      const dx = o.pos.x - actor.pos.x, dz = o.pos.z - actor.pos.z, d = Math.hypot(dx, dz);
+      const hx = hoop.x - actor.pos.x, hz = hoop.z - actor.pos.z, hl = Math.hypot(hx, hz) || 1;
+      const inFront = (dx * hx + dz * hz) / (d * hl || 1); // 1 = directly between you and the rim
+      // better defenders (defense ratings + overall) contest harder and from further away
+      const at = o.data.attributes || {};
+      const near = d < 2.6 && Math.hypot(hx, hz) < 3;
+      const defRating = (near ? (at.interiorDefense ?? 60) : (at.perimeterDefense ?? 60)) * 0.55 + calcOverall(at, o.data.position) * 0.3 + (at.block ?? 60) * 0.15;
+      const q = Math.max(0, Math.min(1, (defRating - 40) / 55));        // 0 = poor, 1 = elite
+      const closeness = Math.max(0, 1 - (d - 0.6) / (1.3 + 0.7 * q));   // elite: pressure out to ~2.6 m
+      // jumping to contest counts more — but a defender who bit on a fake and is coming back down, or who is
+      // stumbling from a move, can barely contest (that's how moves create open looks)
+      const falling = !o.onGround && o.vel.y < -1.2;
+      const bit = this.time < (o.bitUntil || 0); // went for a fake: out of position until he lands and recovers
+      const beaten = o.stumble > 0 ? 0.15 : bit ? 0.3 : falling ? 0.35 : 1;
+      const hands = (o.defending ? 1 : 0.7) * (0.7 + 0.5 * q) * (o.onGround ? 1 : falling ? 1 : 1.15) * beaten;
+      c = Math.max(c, closeness * (0.5 + 0.5 * Math.max(0, inFront)) * hands);
+    }
+    return Math.min(1, c);
+  }
+
+  /** Would the shoot button turn into a layup/dunk right now? (driving at the rim, or very close) */
+  autoFinish(actor) {
+    const opt = this.finishOption(actor);
+    if (!opt) return null;
+    const h = this.targetHoop(actor);
+    const tx = (h.x - actor.pos.x) / opt.dist, tz = (h.z - actor.pos.z) / opt.dist;
+    const toward = actor.vel.x * tx + actor.vel.z * tz;
+    const reach = opt.kind === 'layup' && actor.pkgs?.layup === 'floater' ? 4.6 : 3.6;
+    return (toward > 2 && opt.dist < reach) || opt.dist < 1.5 ? opt : null;
+  }
+
+  step(dt, commands) {
+    this.time += dt;
+    this.actors.forEach((a, i) => this._stepActor(a, commands[i] || EMPTY_COMMAND(), dt));
+    this._separateActors();
+    this._stepBall(dt);
+  }
+
+  // ---------------- actors ----------------
+  _stepActor(a, cmd, dt) {
+    const prof = a.prof;
+    // ankles broken: can't do anything for a moment
+    if (a.stumble > 0) { a.stumble = Math.max(0, a.stumble - dt); cmd = EMPTY_COMMAND(); a.vel.x *= Math.max(0, 1 - 6 * dt); a.vel.z *= Math.max(0, 1 - 6 * dt); }
+    a.moveCd = Math.max(0, a.moveCd - dt);
+    const hoop = this.targetHoop(a);
+
+    // free-throw practice: walk-on to the line with the ball (a practice reset, like a rebounder passing it back)
+    if (cmd.freeThrow && !a.action) {
+      const h = a.pos.x >= 0 ? HOOPS[1] : HOOPS[0];
+      const spot = FT_SPOT(h);
+      a.pos = v3(spot.x, 0, spot.z); a.vel = v3(); a.onGround = true;
+      a.facing = Math.atan2(h.x - a.pos.x, h.z - a.pos.z);
+      if (this.ball.heldBy !== a.id) { this._resolveMissIfOpen(); this._giveBall(a); }
+      a.ftMode = true;
+      this.emit('ftSetup', { actorId: a.id });
+    }
+
+    a.stealCd = Math.max(0, a.stealCd - dt);
+    a.reachT = Math.max(0, (a.reachT || 0) - dt);
+    if (cmd.steal && !a.action && !a.hasBall && a.stealCd <= 0) this._trySteal(a);
+
+    const shootPressed = cmd.shoot && !a.prevShoot;
+    const shootReleased = !cmd.shoot && a.prevShoot;
+    a.prevShoot = cmd.shoot;
+
+    // ---- post up: hold R with the ball near the basket ----
+    const distH = len2(hoop.x - a.pos.x, hoop.z - a.pos.z);
+    if (!cmd.post) { a.postBlock = false; a.postFarSaid = false; }
+    const wantPost = cmd.post && a.hasBall && !a.ftMode && !a.postBlock;
+    if (wantPost && !a.posting && !a.action && a.onGround) {
+      if (distH < 6.2) { a.posting = true; this.emit('postUp', { actorId: a.id }); }
+      else if (!a.postFarSaid) { a.postFarSaid = true; this.emit('postFar', { actorId: a.id }); }
+    }
+    if (a.posting && (!wantPost || !a.hasBall || distH > 7)) a.posting = false;
+
+    // ---- start actions ----
+    if (!a.action && a.onGround && a.hasBall && a.posting) {
+      const pm = cmd.move === 'stepback' ? 'fade' : POST_KEYS[cmd.move];
+      if (shootPressed) this._startJumper(a, hoop, distH < 5 ? 'hook' : 'fade');
+      else if (pm === 'fade') this._startJumper(a, hoop, 'fade');
+      else if (pm && a.moveCd <= 0) this._startMove(a, pm, cmd, hoop);
+      if (a.action) { a.posting = false; a.postBlock = true; } // let go of R to post up again
+    } else if (!a.action && a.onGround && a.hasBall) {
+      if (cmd.finish) {
+        const opt = this.finishOption(a);
+        if (opt) this._startFinish(a, opt.kind, hoop);
+      } else if (shootPressed) {
+        // like 2K: the shoot button attacks the rim when you're driving at it (or right under it)
+        const opt = !a.ftMode && this.autoFinish(a);
+        if (opt) this._startFinish(a, opt.kind, hoop);
+        else this._startJumper(a, hoop);
+      } else if (cmd.move && a.moveCd <= 0 && MOVES[cmd.move] && !MOVES[cmd.move].post) {
+        this._startMove(a, cmd.move, cmd, hoop);
+      }
+    }
+    if (!a.action && a.onGround && cmd.jump) {
+      a.vel.y = Math.sqrt(2 * GRAVITY * prof.maxJump);
+      a.onGround = false;
+      this.emit('jump', { actorId: a.id });
+    }
+
+    // ---- movement ----
+    let mx = cmd.moveX, mz = cmd.moveZ;
+    const ml = len2(mx, mz);
+    if (ml > 1) { mx /= ml; mz /= ml; }
+    const moving = ml > 0.05;
+    if (moving && a.ftMode && ml > 0.2) a.ftMode = false;
+
+    a.defending = !!cmd.defend && !a.action && a.onGround && !a.hasBall;
+    const sprinting = cmd.sprint && moving && a.energy > 0.02 && !a.defending;
+    if (sprinting) a.energy = Math.max(0, a.energy - prof.staminaDrain * dt);
+    else a.energy = Math.min(1, a.energy + prof.staminaRegen * dt * (moving ? 0.5 : 1));
+    const tired = a.energy < 0.25 ? 0.75 + a.energy : 1;
+    // with the ball, good handlers keep (almost) their full speed and burst; weak ones are slower and stiffer
+    const ballMult = a.hasBall ? 0.84 + 0.16 * prof.handle : 1;
+    const top = a.posting ? prof.runSpeed * (0.36 + 0.12 * prof.post) * tired
+      : (sprinting ? (a.hasBall ? prof.sprintSpeedBall : prof.sprintSpeed) : prof.runSpeed * ballMult) * tired * (a.defending ? 0.62 : 1);
+
+    if (a.action && (a.action.type === 'layup' || a.action.type === 'dunk' || a.action.type === 'move')) {
+      // scripted: take-off velocity (finishes) or the burst of a dribble move
+    } else if (a.onGround && !(a.action && a.action.lockFeet)) {
+      const tx = mx * top, tz = mz * top;
+      const dvx = tx - a.vel.x, dvz = tz - a.vel.z;
+      const dv = len2(dvx, dvz);
+      const acc = prof.accel * (a.hasBall ? 0.72 + 0.18 * prof.handle + 0.15 * prof.quick : 1);
+      const maxDv = (moving ? acc : acc * 1.4) * dt;
+      const k = dv > maxDv ? maxDv / dv : 1;
+      a.vel.x += dvx * k; a.vel.z += dvz * k;
+    } else if (a.onGround) {
+      // planted for a jumper: bleed off speed quickly
+      a.vel.x *= Math.max(0, 1 - 10 * dt); a.vel.z *= Math.max(0, 1 - 10 * dt);
+    }
+
+    // backing down: when the defender is on your back, how much ground you gain is a strength contest
+    if (a.posting && a.onGround) {
+      const hx = hoop.x - a.pos.x, hz = hoop.z - a.pos.z, hl = len2(hx, hz) || 1, ux = hx / hl, uz = hz / hl;
+      const o = this.actors.find(x => x.team !== a.team && len2(x.pos.x - a.pos.x, x.pos.z - a.pos.z) < 0.95 &&
+        ((x.pos.x - a.pos.x) * ux + (x.pos.z - a.pos.z) * uz) > 0.25);
+      const push = a.vel.x * ux + a.vel.z * uz;
+      if (o && push > 0) {
+        const at = a.data.attributes, od = o.data.attributes;
+        const offP = ((a.data.weightLb || 190) / 230) * 0.35 + (at.strength / 100) * 0.45 + a.prof.post * 0.2;
+        const defP = ((o.data.weightLb || 190) / 230) * 0.35 + (od.strength / 100) * 0.45 + (od.interiorDefense / 100) * 0.2 + (o.defending ? 0.06 : 0);
+        const f = Math.max(0.05, Math.min(1, 0.5 + (offP - defP) * 2.4));
+        a.vel.x -= ux * push * (1 - f); a.vel.z -= uz * push * (1 - f);
+        o.pos.x += ux * push * f * dt; o.pos.z += uz * push * f * dt; // he gets moved back
+        a.postGain = f;
+      }
+    }
+
+    // facing
+    let wantYaw = a.facing;
+    if (a.action && a.action.type === 'move') wantYaw = a.facing; // the move script steers
+    else if (a.action) wantYaw = Math.atan2(hoop.x - a.pos.x, hoop.z - a.pos.z);
+    else if (a.posting) wantYaw = Math.atan2(a.pos.x - hoop.x, a.pos.z - hoop.z); // back to the basket
+    else if (cmd.face != null) wantYaw = cmd.face; // shift lock
+    else if (a.defending) wantYaw = a.facing; // stay square and slide
+    else if (len2(a.vel.x, a.vel.z) > 0.4) wantYaw = Math.atan2(a.vel.x, a.vel.z);
+    let dy = wantYaw - a.facing;
+    while (dy > Math.PI) dy -= 2 * Math.PI;
+    while (dy < -Math.PI) dy += 2 * Math.PI;
+    // shift lock snaps you to the camera direction (fully locked); otherwise turn smoothly
+    const locked = cmd.face != null && !a.action && !a.posting && !a.defending;
+    a.facing += locked ? dy : dy * Math.min(1, dt * (a.action ? 14 : a.posting ? 8 : 10));
+
+    // integrate
+    if (!a.onGround) a.vel.y -= GRAVITY * dt;
+    a.pos.x += a.vel.x * dt; a.pos.y += a.vel.y * dt; a.pos.z += a.vel.z * dt;
+    if (a.pos.y <= 0 && !a.onGround) {
+      a.pos.y = 0; a.vel.y = 0; a.onGround = true; a.landT = this.time;
+      this.emit('land', { actorId: a.id });
+      if (a.action && a.action.released) a.action = null;
+      if (a.action && (a.action.type === 'layup' || a.action.type === 'dunk')) { a.vel.x *= 0.3; a.vel.z *= 0.3; }
+    }
+    // stay on the floor area (out past the lines is fine, into the stands is not)
+    a.pos.x = Math.max(-PLAYER_BOUNDS.halfX, Math.min(PLAYER_BOUNDS.halfX, a.pos.x));
+    a.pos.z = Math.max(-PLAYER_BOUNDS.halfZ, Math.min(PLAYER_BOUNDS.halfZ, a.pos.z));
+    if (this.halfCourt) a.pos.x = Math.max(0.4, a.pos.x);
+    // don't walk through the stanchion padding or the scorer's table
+    const PR = 0.3;
+    for (const bx of SOLID_BOXES) {
+      if (bx.min.y > a.pos.y + 1.8 || bx.max.y < a.pos.y) continue;
+      const cx = Math.max(bx.min.x, Math.min(a.pos.x, bx.max.x));
+      const cz = Math.max(bx.min.z, Math.min(a.pos.z, bx.max.z));
+      const dx = a.pos.x - cx, dz = a.pos.z - cz, dd = Math.hypot(dx, dz);
+      if (dd >= PR) continue;
+      if (dd > 1e-6) { a.pos.x = cx + dx / dd * PR; a.pos.z = cz + dz / dd * PR; }
+      else { // center inside: push out the nearest side
+        const opts = [[bx.min.x - PR - a.pos.x, 0], [bx.max.x + PR - a.pos.x, 0], [0, bx.min.z - PR - a.pos.z], [0, bx.max.z + PR - a.pos.z]];
+        const [ox, oz] = opts.sort((p, q) => Math.hypot(...p) - Math.hypot(...q))[0];
+        a.pos.x += ox; a.pos.z += oz;
+      }
+    }
+
+    const hs = len2(a.vel.x, a.vel.z);
+    a.runPhase += hs * dt * 2.2;
+
+    // ---- action timelines ----
+    if (a.action) this._stepAction(a, dt, shootReleased, hoop);
+
+    // ---- dribble ----
+    if (a.hasBall && (!a.action || a.action.type === 'move')) {
+      const prev = a.dribblePhase;
+      a.dribblePhase += dt * Math.PI * 2 * (1.45 + 0.6 * a.prof.handle + hs * 0.22); // quicker, tighter pound for good handlers
+      // a bounce happens every half cycle when |cos| hits 0
+      if (Math.floor((prev + Math.PI / 2) / Math.PI) !== Math.floor((a.dribblePhase + Math.PI / 2) / Math.PI)) this.emit('dribble', { actorId: a.id });
+    }
+  }
+
+  _startJumper(a, hoop, style = null) {
+    const ft = a.ftMode;
+    const z = shotZone(a.pos, hoop);
+    // hook = a Close Shot (touch around the rim); fadeaway = a Mid-Range shot (or a three if you're out there)
+    const kind = ft ? 'ft' : style === 'hook' ? 'close' : style === 'fade' ? (z.type === 'three' ? 'three' : 'mid') : z.type;
+    const stepback = !ft && this.time < a.stepbackUntil;
+    // the step-back creates space; a hook is shot away from the defender; a fade drifts away
+    // a hook and a fade only take a bit of the contest away; how much depends on size/strength (post skill)
+    // and on the shot's own rating: Close Shot for hooks, Mid-Range for fades
+    const at = a.data.attributes;
+    const styleCov = style === 'hook' ? Math.max(0.55, 0.95 - 0.2 * a.prof.post - Math.max(0, at.closeShot - 50) * 0.004)
+      : style === 'fade' ? Math.max(0.55, 0.95 - 0.15 * a.prof.post - Math.max(0, at.midRange - 50) * 0.004) : 1;
+    const cov = this.coverage(a) * (stepback ? 0.55 : 1) * styleCov;
+    const effDist = Math.max(0, z.dist - (a.data.form?.range || 0)); // Deep Range upgrade
+    a.action = {
+      type: ft ? 'freethrow' : 'jumpshot', t: 0, kind, hoop,
+      zone: z, value: ft ? 1 : z.value, effDist, stepback,
+      moveSpeed: stepback ? 0 : len2(a.vel.x, a.vel.z),
+      coverage: cov,
+      meter: meterFor(a.data, kind, effDist, cov),
+      jumped: false, released: false, lockFeet: true, style, styleCov: (stepback ? 0.55 : 1) * styleCov,
+    };
+    this.emit('shotStart', { actorId: a.id, kind });
+  }
+
+  _startFinish(a, kind, hoop) {
+    const prof = a.prof;
+    const speed = len2(a.vel.x, a.vel.z);
+    const toX = hoop.x - a.pos.x, toZ = hoop.z - a.pos.z;
+    const d = len2(toX, toZ);
+    const fx = toX / d, fz = toZ / d;
+    a.facing = Math.atan2(fx, fz);
+    // where the body ends up at the top of the jump: just in front of the rim
+    // layup / dunk package changes the path, the odds and the look
+    let pkg = kind === 'dunk' ? DUNK_PACKAGES.find(p => p.id === a.pkgs.dunk) : LAYUP_PACKAGES.find(p => p.id === a.pkgs.layup);
+    pkg = pkg || (kind === 'dunk' ? DUNK_PACKAGES[0] : LAYUP_PACKAGES[0]);
+    const floater = kind === 'layup' && pkg.id === 'floater' && d > 2.0;
+    if (kind === 'layup' && pkg.id === 'floater' && !floater) pkg = LAYUP_PACKAGES[0]; // too close for a floater
+    let stopAt = kind === 'dunk' ? 0.55 : pkg.id === 'reverse' ? 0.35 : 0.9;
+    if (floater) stopAt = Math.max(1.6, d - 0.7);
+    const travel = Math.max(0, d - stopAt);
+    let jump = kind === 'dunk'
+      ? Math.min(prof.maxJump + 0.1, Math.max(0.35, HOOP.rimY + 0.2 - prof.reach))
+      : floater ? Math.min(prof.maxJump * 0.6, 0.35) : Math.min(prof.maxJump * 0.8, 0.6);
+    const vy = Math.sqrt(2 * GRAVITY * jump);
+    const tApex = vy / GRAVITY;
+    a.vel.x = fx * travel / tApex; a.vel.z = fz * travel / tApex; a.vel.y = vy;
+    if (pkg.id === 'euro') { // euro step: swing out to the side away from the nearest defender
+      const o = this.actors.find(x => x.team !== a.team);
+      const sx = -fz, sz = fx;
+      const side = o ? (((o.pos.x - a.pos.x) * sx + (o.pos.z - a.pos.z) * sz) > 0 ? -1 : 1) : 1;
+      a.vel.x += sx * side * 0.5 / tApex; a.vel.z += sz * side * 0.5 / tApex;
+    }
+    a.onGround = false;
+    a.ftMode = false;
+    const cov = this.coverage(a) * (pkg.coverMult ?? 1);
+    const chance = Math.max(0.05, Math.min(0.99, baseChance(a.data, floater ? 'close' : kind, d, speed, cov) + (pkg.chance || 0)));
+    a.action = { type: kind, t: 0, tApex: floater ? tApex * 0.85 : tApex, hoop, kind, released: false, value: 2, chance, moveSpeed: speed, startBall: { ...this.ball.pos }, pkg: pkg.id, pkgName: pkg.name, floater, blockMult: pkg.blockMult ?? 1, startHand: a.dribbleHand };
+    this.emit('finishStart', { actorId: a.id, kind, pkg: pkg.id });
+  }
+
+  _stepAction(a, dt, shootReleased, hoop) {
+    const act = a.action;
+    act.t += dt;
+    if (act.type === 'move') {
+      const k = Math.min(1, act.t / act.dur);
+      let sp = act.speed * (k < 0.75 ? 1 : 0.65), bx = act.bx, bz = act.bz;
+      switch (act.move) {
+        case 'cross': // plant, snap the ball across low, explode the other way
+          sp = k < 0.25 ? act.speed * 0.35 : act.speed * (k < 0.8 ? 1.1 : 0.7); break;
+        case 'btl':   // shorter, controlled: protects the ball, small lateral shift
+          sp = act.speed * (0.55 + 0.35 * Math.sin(k * Math.PI)); break;
+        case 'btb':   // ball wraps behind, a smooth change of direction
+          sp = act.speed * (0.7 + 0.4 * Math.sin(k * Math.PI)); break;
+        case 'hesi':  // freeze (sell the stop), then explode forward
+          sp = k < 0.45 ? act.speed * 0.1 : act.speed * 1.2; break;
+        case 'stepback': // push off backwards, then settle for the jumper
+          sp = k < 0.55 ? act.speed * 1.05 : act.speed * 0.12; break;
+        case 'euro': { // step 1: sell one side; step 2: long lateral step the other way, gathering to the rim
+          const ang = (k < 0.42 ? 0.85 : -0.95) * act.euroSide;
+          const c = Math.cos(ang), sn = Math.sin(ang);
+          bx = act.bx * c - act.bz * sn; bz = act.bx * sn + act.bz * c;
+          sp = act.speed * (k < 0.42 ? 0.75 : k < 0.9 ? 1.15 : 0.7);
+          if (!act.sold && k >= 0.45) { act.sold = true; this._euroCheck(a, act); }
+          break;
+        }
+        case 'dropstep': { // pivot off the defender's hip and take a big step to the rim
+          sp = k < 0.25 ? act.speed * 0.5 : act.speed * (k < 0.85 ? 1.15 : 0.6);
+          const hy = Math.atan2(hoop.x - a.pos.x, hoop.z - a.pos.z);
+          let d2 = hy - act.startFacing; while (d2 > Math.PI) d2 -= 2 * Math.PI; while (d2 < -Math.PI) d2 += 2 * Math.PI;
+          a.facing = act.startFacing + d2 * Math.min(1, k / 0.4);
+          break;
+        }
+        case 'postspin': { // spin off the defender toward the middle, ending square to the rim
+          sp = act.speed * (0.5 + 0.6 * Math.sin(k * Math.PI));
+          a.facing = act.startFacing + act.spinDir * Math.PI * (k * k * (3 - 2 * k));
+          break;
+        }
+        case 'shimmy': { // shoulder/ball fake: no movement — the defender may bite and leave his feet
+          sp = 0;
+          if (!act.bit && k >= 0.5) { act.bit = true; this._postFake(a); }
+          break;
+        }
+        case 'spin': { // reverse pivot: the path curls 90° around the defender while the body turns 360°
+          const ang = act.spinDir * (Math.PI / 2) * (k * k * (3 - 2 * k));
+          const c = Math.cos(ang), s = Math.sin(ang);
+          bx = act.bx * c - act.bz * s; bz = act.bx * s + act.bz * c;
+          sp = act.speed * (0.6 + 0.5 * Math.sin(k * Math.PI));
+          break;
+        }
+      }
+      a.vel.x = bx * sp; a.vel.z = bz * sp;
+      // 1v1: a move never carries you over a line (walking out yourself still counts)
+      if (this.halfCourt) {
+        const nx = a.pos.x + a.vel.x * 0.15, nz = a.pos.z + a.vel.z * 0.15;
+        if (nx > COURT.halfL - 0.45 && a.vel.x > 0) a.vel.x = 0;
+        if (nx < 0.45 && a.vel.x < 0) a.vel.x = 0;
+        if (Math.abs(nz) > COURT.halfW - 0.45 && a.vel.z * nz > 0) a.vel.z = 0;
+      }
+      // post moves stop at the rim instead of running under it
+      if (MOVES[act.move].post && len2(hoop.x - a.pos.x, hoop.z - a.pos.z) < 1.1) { a.vel.x *= 0.2; a.vel.z *= 0.2; }
+      if (act.move === 'spin') a.facing = act.startFacing + act.spinDir * Math.PI * 2 * (k * k * (3 - 2 * k));
+      if (act.move === 'stepback') a.facing = Math.atan2(hoop.x - a.pos.x, hoop.z - a.pos.z);
+      if (!act.switched && k >= 0.5 && MOVES[act.move].switchHand) { a.dribbleHand *= -1; act.switched = true; }
+      if (k >= 1) {
+        a.action = null; a.lastMoveEnd = this.time;
+        // cooldown: better handlers recover sooner; chaining move after move gets slower (no spamming)
+        a.moveCd = act.cd;
+        a.chainUntil = this.time + act.cd + 0.4;
+        if (act.move === 'stepback') a.stepbackUntil = this.time + 0.9;
+      }
+      return;
+    }
+    if (act.type === 'jumpshot' || act.type === 'freethrow') {
+      const m = act.meter;
+      act.fill = act.t / m.duration;
+      // gather, then rise (free throws barely leave the floor)
+      if (!act.jumped && act.t > 0.08) {
+        const h = act.type === 'freethrow' ? 0.05 : Math.min(a.prof.maxJump * 0.45, 0.4);
+        a.vel.y = Math.sqrt(2 * GRAVITY * h); a.onGround = false; act.jumped = true;
+        if (act.style === 'fade') { const hx = act.hoop.x - a.pos.x, hz = act.hoop.z - a.pos.z, hl = len2(hx, hz) || 1; const fs = 1.2 + 0.6 * a.prof.post; a.vel.x = -hx / hl * fs; a.vel.z = -hz / hl * fs; }
+      }
+      if (!act.released && (shootReleased || act.fill >= 1.25)) this._releaseJumper(a, act.fill);
+      if (act.released && a.onGround && act.t > 0.3) a.action = null;
+    } else {
+      // layup / dunk: release at the top of the jump
+      if (!act.released && act.t >= act.tApex) this._releaseFinish(a);
+      if (act.t > 2.5) a.action = null; // safety
+    }
+  }
+
+  _releaseJumper(a, fill) {
+    const act = a.action;
+    const timing = gradeTiming(act.meter, fill);
+    // a defender who closes out (or jumps) during your shot still counts: use the worse of start and release
+    if (act.kind !== 'ft') act.coverage = Math.max(act.coverage, Math.min(1, this.coverage(a) * (act.styleCov ?? 1)));
+    let base = baseChance(a.data, act.kind, act.effDist, act.moveSpeed, act.coverage) - (act.stepback ? 0.03 : 0);
+    if (act.style === 'hook') base -= Math.max(0, act.zone.dist - 2.5) * 0.05;  // hooks lose touch from further out
+    if (act.style === 'fade') base -= 0.04; // falling away is harder than a set jumper
+    const chance = finalChance(base, timing, act.effDist, act.coverage);
+    const make = this.rng() < chance;
+    const from = this._handPos(a);
+    const to = aimPoint(act.hoop, from, make, 1 - (timing.mult ?? 1), this.rng);
+    const vel = solveLaunch(from, to, arcFor(act.zone.dist, act.kind));
+    this._launch(a, from, vel, { kind: act.kind, value: act.value, hoopSide: act.hoop.side, green: timing.green });
+    act.released = true; act.lockFeet = false;
+    if (act.kind !== 'ft') this._checkBlock(a, from, act.hoop, (a.data.form?.blockMult ?? 1) * (act.style === 'hook' ? 0.5 : act.style === 'fade' ? 0.6 : 1));
+    const s = a.stats;
+    if (act.kind === 'ft') s.fta++; else { s.fga++; if (act.value === 3) s.tpa++; }
+    if (timing.green) s.greens++;
+    this.emit('shot', { actorId: a.id, stepback: act.stepback, kind: act.kind, value: act.value, grade: timing.grade, green: timing.green, dark: !!timing.dark, chance, fill, target: act.meter.target, coverage: act.coverage, coverageLabel: coverageLabel(act.coverage), dist: act.zone.dist });
+  }
+
+  _releaseFinish(a) {
+    const act = a.action;
+    const make = this.rng() < act.chance;
+    const h = act.hoop;
+    const from = this._handPos(a);
+    let vel;
+    if (act.type === 'dunk') {
+      // ball is already over the rim: push it down through (or off the front rim on a miss)
+      const tx = make ? h.x : h.x - h.side * (HOOP.rimR + 0.02);
+      const tz = make ? h.z : h.z + (this.rng() - 0.5) * 0.2;
+      vel = { x: (tx - from.x) * 6, y: make ? -5.5 : -2.5, z: (tz - from.z) * 6 };
+      if (!make) vel.y = 1.5; // rattles out
+      this.emit('dunk', { actorId: a.id, make });
+    } else {
+      const to = aimPoint(h, from, make, 0, this.rng);
+      vel = solveApex(from, to, HOOP.rimY + (act.floater ? 1.1 : 0.5)); // soft kiss over the front rim (floaters arc high)
+    }
+    this._launch(a, from, vel, { kind: act.type, value: 2, hoopSide: h.side, green: false, pkg: act.pkg });
+    act.released = true;
+    a.stats.fga++;
+    this._checkBlock(a, from, h, (act.type === 'dunk' ? 0.55 : 0.9) * act.blockMult);
+    this.emit('shot', { actorId: a.id, kind: act.type, value: 2, grade: act.pkgName || (act.type === 'dunk' ? 'Dunk' : 'Layup'), pkg: act.pkg, green: false, chance: act.chance });
+  }
+
+  _launch(a, from, vel, shot) {
+    const b = this.ball;
+    b.heldBy = null; a.hasBall = false;
+    b.pos = { ...from };
+    b.vel = { ...vel };
+    b.spin = { x: 0, y: 0, z: 0 };
+    // backspin around the axis perpendicular to the flight
+    const h = Math.hypot(vel.x, vel.z) || 1;
+    b.spin.x = -(vel.z / h) * 18; b.spin.z = (vel.x / h) * 18;
+    b.shot = { by: a.id, team: a.team, ...shot, resolved: false, made: false, t0: this.time };
+    b.lastTouchTeam = a.team;
+    b.noPickupUntil = this.time + 0.45;
+  }
+
+  _giveBall(a) {
+    const b = this.ball;
+    if (b.heldBy && b.heldBy !== a.id) { const o = this.actorById(b.heldBy); if (o) o.hasBall = false; }
+    b.heldBy = a.id; a.hasBall = true; b.lastTouchTeam = a.team;
+    b.vel = v3(); b.noPickupUntil = this.time + 0.2;
+    b.pos = this._heldBallPos(a);
+  }
+
+  /** Where the hands are holding the ball for a shot (above the head, slightly forward). */
+  _handPos(a) {
+    const H = a.prof.heightM;
+    const fx = Math.sin(a.facing), fz = Math.cos(a.facing);
+    const act = a.action;
+    if (act && (act.type === 'dunk' || act.type === 'layup')) {
+      const up = a.prof.reach - 0.05;
+      const fwd = act.type === 'dunk' ? 0.45 : 0.3;
+      return { x: a.pos.x + fx * fwd, y: a.pos.y + up, z: a.pos.z + fz * fwd };
+    }
+    return { x: a.pos.x + fx * 0.18, y: a.pos.y + H * 1.08 + (a.data.form?.releaseLift || 0), z: a.pos.z + fz * 0.18 };
+  }
+
+  _heldBallPos(a) {
+    const act = a.action;
+    if (act && !act.released) {
+      if (act.type === 'jumpshot' || act.type === 'freethrow') {
+        // gather from the hip up to the set point over ~0.15s
+        const k = Math.min(1, act.t / 0.1);
+        const set = this._handPos(a), hip = this._dribblePos(a, 0);
+        return { x: hip.x + (set.x - hip.x) * k, y: hip.y + (set.y - hip.y) * k, z: hip.z + (set.z - hip.z) * k };
+      }
+      if (act.type === 'move') return this._moveBallPos(a, act);
+      // layup/dunk: carry from chest to full extension (packages take their own route)
+      const k = Math.min(1, act.t / act.tApex);
+      const ext = this._handPos(a);
+      const H = a.prof.heightM, fx = Math.sin(a.facing), fz = Math.cos(a.facing);
+      const chest = { x: a.pos.x + fx * 0.3, y: a.pos.y + H * 0.7, z: a.pos.z + fz * 0.3 };
+      const lin = { x: chest.x + (ext.x - chest.x) * k, y: chest.y + (ext.y - chest.y) * k, z: chest.z + (ext.z - chest.z) * k };
+      const sh = { x: a.pos.x, y: a.pos.y + H * 0.8, z: a.pos.z };
+      const arm = H * 0.36;
+      const around = (phi) => ({ x: sh.x + fx * Math.sin(phi) * arm, y: sh.y + Math.cos(phi) * arm, z: sh.z + fz * Math.sin(phi) * arm });
+      const blend = (p, q, t) => ({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t, z: p.z + (q.z - p.z) * t });
+      const tail = Math.max(0, (k - 0.82) / 0.18); // last bit always lands on the release point
+      if (act.pkg === 'windmill') return blend(around(Math.PI * 0.8 + (Math.PI * 1.3 + 0.35) * Math.min(1, k / 0.82)), ext, tail);
+      if (act.pkg === 'tomahawk') { const phi = k < 0.6 ? 0.5 - 1.3 * (k / 0.6) : -0.8 + 1.2 * ((k - 0.6) / 0.4); return blend(around(phi), ext, tail); }
+      if (act.pkg === 'btl') { const dip = Math.sin(Math.min(1, k / 0.7) * Math.PI); return { x: lin.x - fx * dip * 0.25, y: lin.y - dip * H * 0.4, z: lin.z - fz * dip * 0.25 }; }
+      return lin;
+    }
+    return this._dribblePos(a, a.dribblePhase);
+  }
+
+  /** Ball route during a dribble move: across the body, between the legs, behind the back... */
+  _moveBallPos(a, act) {
+    const H = a.prof.heightM, k = Math.min(1, act.t / act.dur);
+    const fx = Math.sin(a.facing), fz = Math.cos(a.facing), rx = -Math.cos(a.facing), rz = Math.sin(a.facing);
+    const M = MOVES[act.move];
+    const s0 = act.startHand, s1 = M.switchHand ? -s0 : s0;
+    const e = k * k * (3 - 2 * k);
+    const sl = act.sloppy ?? 0.5; // weak handlers: wider, higher, further from the body
+    let side = s0 + (s1 - s0) * e, fwd = 0.3 + sl * 0.08;
+    let y = BALL.r + (H * (0.36 + sl * 0.08) - BALL.r) * Math.abs(Math.cos(k * Math.PI)); // one low bounce mid-move
+    if (act.move === 'btl') { fwd = 0.05 + 0.25 * Math.abs(1 - 2 * k); y = BALL.r + (H * 0.38 - BALL.r) * Math.abs(Math.cos(k * Math.PI)); }
+    if (act.move === 'btb') { fwd = 0.3 - 0.62 * Math.sin(k * Math.PI); }
+    if (act.move === 'spin' || act.move === 'postspin') { side = s0; fwd = 0.18; y = H * 0.42; }
+    if (act.move === 'dropstep') { side = s0 * 0.6; fwd = 0.2; y = k < 0.3 ? H * 0.55 : BALL.r + (H * 0.45 - BALL.r) * Math.abs(Math.cos((k - 0.3) / 0.7 * Math.PI)); }
+    if (act.move === 'euro') { side = (k < 0.42 ? 1 : -1) * act.euroSide * 0.6; fwd = 0.28; y = H * 0.62; }
+    if (act.move === 'shimmy') { side = 0.2 * s0; fwd = 0.25; y = H * (0.62 + 0.18 * Math.sin(k * Math.PI)); }
+    if (act.move === 'hesi') { y = k < 0.45 ? H * 0.47 : BALL.r + (H * 0.45 - BALL.r) * Math.abs(Math.cos((k - 0.45) / 0.55 * Math.PI)); }
+    const w = 0.32 + sl * 0.1;
+    return { x: a.pos.x + fx * fwd + rx * side * w, y, z: a.pos.z + fz * fwd + rz * side * w };
+  }
+
+  /** Start a dribble move: a burst in a direction, maybe a hand switch, maybe broken ankles. */
+  _startMove(a, type, cmd, hoop) {
+    const M = MOVES[type];
+    const at = a.data.attributes;
+    const fx = Math.sin(a.facing), fz = Math.cos(a.facing), rx = -Math.cos(a.facing), rz = Math.sin(a.facing);
+    let dx = cmd.moveX, dz = cmd.moveZ, dl = len2(dx, dz);
+    if (dl < 0.2) { dx = fx; dz = fz; dl = 1; }
+    dx /= dl; dz /= dl;
+    let bx = dx, bz = dz;
+    if (M.switchHand) { const s = -a.dribbleHand; bx = dx * 0.55 + rx * s * 0.85; bz = dz * 0.55 + rz * s * 0.85; }
+    if (type === 'stepback') { const hx = hoop.x - a.pos.x, hz = hoop.z - a.pos.z, hl = len2(hx, hz) || 1; bx = -hx / hl; bz = -hz / hl; }
+    if (type === 'euro') { // based on the drive direction (or straight at the rim)
+      const hx = hoop.x - a.pos.x, hz = hoop.z - a.pos.z, hl = len2(hx, hz) || 1;
+      if (dl < 0.2 || cmd.moveX * hx + cmd.moveZ * hz < 0) { bx = hx / hl; bz = hz / hl; } else { bx = dx; bz = dz; }
+    }
+    if (M.post) {
+      // toward the rim, around whichever side the defender isn't on (drop step: one side, spin: the other)
+      const hx = hoop.x - a.pos.x, hz = hoop.z - a.pos.z, hl = len2(hx, hz) || 1, ux = hx / hl, uz = hz / hl;
+      const o = this.actors.find(x => x.team !== a.team);
+      const side = o ? Math.sign(ux * (o.pos.z - a.pos.z) - uz * (o.pos.x - a.pos.x)) || 1 : 1;
+      const ang = (type === 'postspin' ? 1 : -1) * side * 0.65;
+      bx = ux * Math.cos(ang) - uz * Math.sin(ang); bz = ux * Math.sin(ang) + uz * Math.cos(ang);
+    }
+    const bl = len2(bx, bz) || 1; bx /= bl; bz /= bl;
+    const chain = this.time < a.chainUntil ? a.chain + 1 : 0;
+    a.chain = chain;
+    // dribble moves run on handles; post moves on strength + size, cleaned up by good handles;
+    // the euro on handles + finishing touch + quickness
+    const lay = Math.max(0, Math.min(1, ((at.drivingLayup ?? 60) - 35) / 60));
+    const h = M.post ? Math.min(1, a.prof.post * 0.65 + a.prof.handle * 0.35)
+      : type === 'euro' ? Math.min(1, a.prof.handle * 0.45 + lay * 0.35 + a.prof.quick * 0.2) : a.prof.handle, q = a.prof.quick;
+    const speed = M.post
+      ? (2.4 + at.strength * 0.014 + at.acceleration * 0.006) * M.burst * (0.8 + 0.35 * h)
+      : (2.9 + at.speedWithBall * 0.018 + at.acceleration * 0.012) * M.burst * (0.82 + 0.28 * h + 0.08 * q);
+    const dur = M.dur * (1.28 - 0.48 * h);
+    const cd = Math.min(1.4, M.cd * (1.45 - 0.8 * h) + Math.max(0, chain - 1) * 0.15);
+    a.action = { type: 'move', move: type, t: 0, dur, bx, bz, speed, cd, sloppy: 1 - h, skill: h, euroSide: a.dribbleHand > 0 ? 1 : -1, startFacing: a.facing, startHand: a.dribbleHand, spinDir: a.dribbleHand > 0 ? -1 : 1, switched: false, released: false };
+    a.energy = Math.max(0, a.energy - 0.035);
+    this.emit('dribbleMove', { actorId: a.id, move: type, chain });
+    // nearby defenders guess wrong sometimes
+    for (const o of this.actors) {
+      if (o.team === a.team || o.action || o.stumble > 0) continue;
+      const ox = o.pos.x - a.pos.x, oz = o.pos.z - a.pos.z, d = len2(ox, oz);
+      if (d > 1.9) continue;
+      const pd = o.data.attributes.perimeterDefense;
+      if (!M.ankle) continue;
+      const edge = M.post
+        ? (at.strength - o.data.attributes.strength) * 0.004 + (at.closeShot - o.data.attributes.interiorDefense) * 0.003 + h * 0.08
+        : (at.ballHandle - pd) * 0.006;
+      const p = Math.max(0.02, Math.min(0.55, 0.04 + edge + M.ankle * (0.5 + h) + Math.min(chain, 2) * 0.05 + (len2(o.vel.x, o.vel.z) > 2.5 ? 0.06 : 0)));
+      if (this.rng() < p) {
+        o.stumble = 0.6 + this.rng() * 0.6; o.vel.x *= 0.2; o.vel.z *= 0.2;
+        this.emit('ankles', { actorId: a.id, victim: o.id, move: type });
+      }
+    }
+    // shaky handles can cough it up when someone's right there
+    const close = this.actors.some(o => o.team !== a.team && len2(o.pos.x - a.pos.x, o.pos.z - a.pos.z) < 1.2 && !o.stumble);
+    // shaky handles can cough it up when someone's right there — and so can anyone spamming moves
+    const risk = (M.post ? Math.max(0, 0.4 - h) * 0.15 : Math.max(0, 55 - at.ballHandle) * 0.004) + Math.max(0, chain - 2) * 0.05 * (1.2 - h);
+    if (close && this.rng() < risk) {
+      const b = this.ball; b.heldBy = null; a.hasBall = false; a.action = null;
+      b.vel = { x: bx * 2 + (this.rng() - 0.5), y: 1, z: bz * 2 + (this.rng() - 0.5) }; b.shot = null; b.noPickupUntil = this.time + 0.2;
+      this.emit('fumble', { actorId: a.id });
+    }
+  }
+
+  /** Euro step: a defender who bit on the first step is left out of position (a cleaner euro, a better chance). */
+  _euroCheck(a, act) {
+    const at = a.data.attributes;
+    for (const o of this.actors) {
+      if (o.team === a.team || o.stumble) continue;
+      const d = len2(o.pos.x - a.pos.x, o.pos.z - a.pos.z);
+      if (d > 2.2) continue;
+      const od = o.data.attributes;
+      const p = Math.max(0.08, Math.min(0.75, 0.12 + act.skill * 0.45 + (at.ballHandle - od.perimeterDefense) * 0.003 + (at.drivingLayup - od.interiorDefense) * 0.003));
+      if (this.rng() < p) {
+        o.bitUntil = this.time + 0.85; o.vel.x *= 0.3; o.vel.z *= 0.3; // went with the first step
+        this.emit('euroBeat', { actorId: a.id, victim: o.id });
+      }
+    }
+  }
+
+  /** Shimmy / up-fake: a nearby defender may bite and jump — then you go up past him. */
+  _postFake(a) {
+    for (const o of this.actors) {
+      if (o.team === a.team || !o.onGround || o.stumble) continue;
+      const d = len2(o.pos.x - a.pos.x, o.pos.z - a.pos.z);
+      if (d > 1.8) continue;
+      const at = a.data.attributes, od = o.data.attributes;
+      const p = Math.max(0.08, Math.min(0.7, 0.3 + a.prof.post * 0.15 + (at.closeShot - od.interiorDefense) * 0.005 - (od.block - 60) * 0.002));
+      if (this.rng() < p) {
+        o.vel.y = Math.sqrt(2 * GRAVITY * o.prof.maxJump * 0.85); o.onGround = false; o.vel.x *= 0.3; o.vel.z *= 0.3;
+        o.bitUntil = this.time + 2 * Math.sqrt(2 * o.prof.maxJump * 0.85 / GRAVITY) + 0.25; // airtime + a beat to recover
+        this.emit('bite', { actorId: a.id, victim: o.id });
+      }
+    }
+  }
+
+  _dribblePos(a, phase) {
+    const H = a.prof.heightM;
+    const fx = Math.sin(a.facing), fz = Math.cos(a.facing);
+    const hand = a.dribbleHand ?? 1; // player's right = (-cos, +sin) of facing
+    const rx = -Math.cos(a.facing) * hand, rz = Math.sin(a.facing) * hand;
+    const speed = len2(a.vel.x, a.vel.z);
+    const sl = 1 - (a.prof.handle ?? 0.5);
+    const fwd = 0.22 + Math.min(speed, 7) * 0.04 + sl * 0.06;
+    const handY = H * (0.45 + sl * 0.1); // good handlers keep a low, tight dribble
+    const y = a.onGround ? BALL.r + (handY - BALL.r) * Math.abs(Math.cos(phase)) : a.pos.y + H * 0.6;
+    const w = 0.28 + sl * 0.06;
+    return { x: a.pos.x + fx * fwd + rx * w, y, z: a.pos.z + fz * fwd + rz * w };
+  }
+
+  // ---------------- ball ----------------
+  _stepBall(dt) {
+    const b = this.ball;
+    if (b.override) { // scripted ball (check-ball pass)
+      b.vel = { x: (b.override.x - b.pos.x) / dt, y: (b.override.y - b.pos.y) / dt, z: (b.override.z - b.pos.z) / dt };
+      b.pos = { ...b.override };
+      return;
+    }
+    if (b.heldBy) {
+      const a = this.actors.find(x => x.id === b.heldBy);
+      const p = this._heldBallPos(a);
+      // velocity from movement keeps the visual spin believable
+      b.vel = { x: (p.x - b.pos.x) / dt, y: (p.y - b.pos.y) / dt, z: (p.z - b.pos.z) / dt };
+      b.pos = p;
+      b.rot.x += a.vel.z * dt / BALL.r; b.rot.z -= a.vel.x * dt / BALL.r;
+      return;
+    }
+    const sub = dt / BALL_SUBSTEPS;
+    for (let i = 0; i < BALL_SUBSTEPS; i++) {
+      stepBall(b, sub, (type, data) => this._onBallEvent(type, data));
+    }
+    this._midAirBlock();
+    // A ball resting up high (on the rim, the glass or a post) gets a little nudge so it falls back down.
+    const still = Math.hypot(b.vel.x, b.vel.y, b.vel.z) < 0.35 && b.pos.y > 1.6;
+    b.stillT = still ? (b.stillT || 0) + dt : 0;
+    if (b.stillT > 1.2) {
+      const ang = this.rng() * Math.PI * 2;
+      b.vel.x += Math.cos(ang) * 0.9; b.vel.z += Math.sin(ang) * 0.9; b.vel.y += 0.6;
+      b.stillT = 0;
+    }
+    // pick-ups
+    if (!b.dead && this.time >= b.noPickupUntil) {
+      // everyone in reach competes; rebounding ratings give a longer reach and win close battles
+      const missedShot = b.shot && b.shot.resolved && !b.shot.made && this.time - (b.shot.at || 0) < 6;
+      let best = null, bestScore = -Infinity;
+      for (const a of this.actors) {
+        if (a.action && !a.action.released) continue;
+        const rb = b.shot && b.shot.team === a.team ? a.data.attributes.offRebound : a.data.attributes.defRebound;
+        const reachR = 0.55 + (rb ?? 60) * 0.0025;
+        const dh = len2(b.pos.x - a.pos.x, b.pos.z - a.pos.z);
+        const top = a.pos.y + a.prof.reach + 0.05;
+        if (dh < reachR && b.pos.y < top && b.pos.y > a.pos.y - 0.1) {
+          const score = (reachR - dh) + (rb ?? 60) * 0.004 + this.rng() * 0.15;
+          if (score > bestScore) { best = a; bestScore = score; }
+        }
+      }
+      if (best) {
+        const wasShot = b.shot && !b.shot.made;
+        this._resolveMissIfOpen();
+        this._giveBall(best);
+        const rebound = wasShot && (missedShot || b.shot?.resolved);
+        if (rebound) { best.stats.reb++; best.vel.x *= 0.3; best.vel.z *= 0.3; } // gather the rebound (don't fly out of bounds with it)
+        this.emit('pickup', { actorId: best.id, rebound: !!rebound, offensive: rebound && b.shot?.team === best.team });
+        b.shot = null;
+      }
+    }
+  }
+
+  _onBallEvent(type, data) {
+    const b = this.ball;
+    if (type === 'through') {
+      if (b.shot && !b.shot.resolved) {
+        b.shot.resolved = true; b.shot.made = true;
+        const a = this.actors.find(x => x.id === b.shot.by);
+        const s = a.stats;
+        const v = b.shot.value;
+        s.pts += v;
+        if (this.deadBallOnScore) b.dead = true; // 1v1: made basket = dead ball, nobody can grab it
+        if (b.shot.kind === 'ft') s.ftm++; else { s.fgm++; if (v === 3) s.tpm++; }
+        if (b.shot.kind === 'dunk') s.dunks++;
+        if (b.shot.kind === 'layup') s.layups++;
+        s.streak++; s.bestStreak = Math.max(s.bestStreak, s.streak);
+        this.emit('score', { actorId: a.id, value: v, kind: b.shot.kind, pkg: b.shot.pkg, green: b.shot.green, streak: s.streak });
+      }
+      this.emit('swish', { hoopSide: data.hoop.side });
+      return;
+    }
+    if (type === 'floor') this._resolveMissIfOpen();
+    this.emit(type, { speed: data.speed, hoopSide: data.hoop?.side });
+  }
+
+  _resolveMissIfOpen() {
+    const b = this.ball;
+    if (b.shot && !b.shot.resolved) {
+      b.shot.resolved = true; b.shot.at = this.time;
+      const a = this.actors.find(x => x.id === b.shot.by);
+      if (a) a.stats.streak = 0;
+      this.emit('miss', { actorId: b.shot.by, kind: b.shot.kind });
+    }
+  }
+
+  /** Players can't walk through each other; the bigger/stronger player gets pushed less. */
+  _separateActors() {
+    const R = 0.36;
+    for (let i = 0; i < this.actors.length; i++) for (let j = i + 1; j < this.actors.length; j++) {
+      const a = this.actors[i], b = this.actors[j];
+      const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, d = Math.hypot(dx, dz);
+      if (d >= 2 * R || d < 1e-6) continue;
+      if (Math.abs(a.pos.y - b.pos.y) > 1.2) continue;
+      const push = 2 * R - d, nx = dx / d, nz = dz / d;
+      // posting up: strength, size and post skill move people; a set defender with good interior D holds his ground
+      const pm = (x, y) => x.posting ? 1 + 0.4 * x.prof.post : x.defending && y.posting ? 1 + 0.5 * (x.data.attributes.interiorDefense ?? 60) / 100 : 1;
+      const ma = (a.data.weightLb || 180) * (1 + a.data.attributes.strength / 100) * pm(a, b);
+      const mb = (b.data.weightLb || 180) * (1 + b.data.attributes.strength / 100) * pm(b, a);
+      const wa = mb / (ma + mb), wb = ma / (ma + mb);
+      a.pos.x -= nx * push * wa; a.pos.z -= nz * push * wa;
+      b.pos.x += nx * push * wb; b.pos.z += nz * push * wb;
+      // 1v1: getting bumped by the defender never shoves the ball handler out of bounds (that'd be a foul)
+      if (this.halfCourt) for (const x of [a, b]) if (x.hasBall) {
+        const lim = 0.2;
+        x.pos.x = Math.max(lim, Math.min(COURT.halfL - lim, x.pos.x));
+        x.pos.z = Math.max(-COURT.halfW + lim, Math.min(COURT.halfW - lim, x.pos.z));
+      }
+      // kill the velocity going into each other
+      const va = a.vel.x * nx + a.vel.z * nz, vb = b.vel.x * nx + b.vel.z * nz;
+      if (va > 0) { a.vel.x -= nx * va * 0.8; a.vel.z -= nz * va * 0.8; }
+      if (vb < 0) { b.vel.x -= nx * vb * 0.8; b.vel.z -= nz * vb * 0.8; }
+    }
+  }
+
+  /** Reach-in steal: ratings decide; low dribbles, loose handles and the ball on your side are easier to pick. */
+  _trySteal(a) {
+    a.stealCd = 0.6;
+    a.reachT = 0.32; // reach animation
+    const h = this.holder();
+    if (!h || h.team === a.team || (h.action && h.action.type !== 'move')) { this.emit('stealMiss', { actorId: a.id, why: h && h.team !== a.team ? 'shooting' : 'noball' }); return; }
+    const d = len2(h.pos.x - a.pos.x, h.pos.z - a.pos.z);
+    const reach = 1.25 + (a.prof.wingM - a.prof.heightM) * 1.5 + 0.15; // long arms reach further
+    if (d > reach) { this.emit('stealMiss', { actorId: a.id, why: 'far' }); return; }
+    a.facing = Math.atan2(this.ball.pos.x - a.pos.x, this.ball.pos.z - a.pos.z); // swipe at the ball
+    const st = a.data.attributes.steal, bh = h.data.attributes.ballHandle;
+    const db = len2(this.ball.pos.x - a.pos.x, this.ball.pos.z - a.pos.z);
+    const ballSide = db < d ? 0.12 : -0.05;                    // reaching at the exposed ball vs. through the body
+    const low = this.ball.pos.y < h.prof.heightM * 0.35 ? -0.04 : 0.04; // ball at the top of the bounce is easier
+    const loose = (0.5 - (h.prof.handle ?? 0.5)) * 0.12;       // shaky handles cough it up
+    let p = 0.2 + (st - bh) * 0.006 + ballSide + low + loose + (reach - d) * 0.12;
+    if (h.action && h.action.type === 'move') p *= MOVES[h.action.move].protect;
+    if (h.posting) p *= 0.35 + 0.3 * (1 - h.prof.post); // backing down: the ball is shielded behind your body // spins/behind-the-back shield it, crosses expose it
+    p = Math.max(0.04, Math.min(0.6, p));
+    if (this.rng() < p) {
+      const b = this.ball;
+      b.heldBy = null; h.hasBall = false;
+      const dirx = (a.pos.x - h.pos.x) / (d || 1), dirz = (a.pos.z - h.pos.z) / (d || 1);
+      b.vel = { x: dirx * 2.5 + (this.rng() - 0.5), y: 1.5, z: dirz * 2.5 + (this.rng() - 0.5) };
+      b.shot = null; b.noPickupUntil = this.time + 0.15; b.lastTouchTeam = a.team;
+      a.stats.stl++;
+      this.emit('steal', { actorId: a.id, from: h.id });
+    } else {
+      this.emit('stealMiss', { actorId: a.id, why: 'missed' });
+      // a whiff leaves you off balance for a beat (no free spamming)
+      a.vel.x *= 0.5; a.vel.z *= 0.5;
+    }
+  }
+
+  /** Knock a shot away (shared by the release check and the mid-air swat). */
+  _swat(o, shooter, from, hoop) {
+    const b = this.ball;
+    const ax = from.x - hoop.x, az = from.z - hoop.z, al = Math.hypot(ax, az) || 1;
+    b.vel = { x: ax / al * 2.4 + (this.rng() - 0.5) * 1.6, y: 0.4 + this.rng() * 0.8, z: az / al * 2.4 + (this.rng() - 0.5) * 1.6 };
+    b.lastTouchTeam = o.team;
+    o.stats.blk++;
+    shooter.stats.streak = 0;
+    if (b.shot) { b.shot.resolved = true; b.shot.blocked = true; b.shot.at = this.time; }
+    this.emit('block', { actorId: o.id, shooterId: shooter.id });
+    this.emit('miss', { actorId: shooter.id, kind: b.shot?.kind, blocked: true });
+  }
+
+  /** A defender in the air (or just tall enough) with a hand up at the release point can swat the shot. */
+  _checkBlock(shooter, from, hoop, ease) {
+    for (const o of this.actors) {
+      if (o.team === shooter.team) continue;
+      const dx = o.pos.x - shooter.pos.x, dz = o.pos.z - shooter.pos.z, d = Math.hypot(dx, dz);
+      if (d > 1.35) continue;
+      const hx = hoop.x - shooter.pos.x, hz = hoop.z - shooter.pos.z, hl = Math.hypot(hx, hz) || 1;
+      if ((dx * hx + dz * hz) / ((d || 1) * hl) < 0.15) continue; // must be between shooter and rim
+      const hand = o.pos.y + o.prof.reach + 0.1;
+      const over = hand - from.y;
+      const airborne = !o.onGround;
+      if (over < (airborne ? -0.05 : 0.2)) continue; // flat-footed only blocks if much taller
+      let p = 0.04 + (o.data.attributes.block - 50) * 0.004 + Math.min(0.3, over) * 0.6 + (1.35 - d) * 0.08;
+      if (airborne) {
+        // timing: jumping so you're near the top of your jump as they let it go is a big bonus
+        const apex = 1 - Math.min(1, Math.abs(o.vel.y) / Math.sqrt(2 * GRAVITY * o.prof.maxJump));
+        p *= 0.3 + 0.9 * apex * apex; // badly timed jumps barely bother it
+      } else p *= 0.2;
+      p = Math.max(0, Math.min(airborne ? 0.45 : 0.2, p * ease));
+      if (this.rng() < p) { this._swat(o, shooter, from, hoop); return true; }
+    }
+    return false;
+  }
+
+  /** Early in its flight, a shot that passes right by an airborne defender's hand can still be swatted. */
+  _midAirBlock() {
+    const b = this.ball, sh = b.shot;
+    if (!sh || sh.resolved || sh.kind === 'ft' || this.time - (sh.t0 ?? -9) > 0.5 || b.vel.y < -1.5) return;
+    const shooter = this.actorById(sh.by); if (!shooter) return;
+    for (const o of this.actors) {
+      if (o.team === sh.team || o.onGround) continue;
+      sh.tried = sh.tried || {};
+      if (sh.tried[o.id]) continue;
+      // hand: straight up from the shoulder, leaning toward the ball
+      const hx = b.pos.x - o.pos.x, hz = b.pos.z - o.pos.z, hd = Math.hypot(hx, hz);
+      if (hd > 0.7) continue;
+      const handTop = o.pos.y + o.prof.reach + 0.05;
+      const margin = handTop - b.pos.y;          // how far your fingertips get above the ball (timing!)
+      if (margin < -0.05 || margin > 0.9) continue;
+      sh.tried[o.id] = true;
+      const near = hd < 0.4 ? 1 : (0.7 - hd) / 0.3;
+      // timing: at the top of your jump you're quick and high; still rising or already falling, much less so
+      const v0 = Math.sqrt(2 * GRAVITY * o.prof.maxJump);
+      const timing = 1 - Math.min(1, Math.abs(o.vel.y) / v0);
+      const p = Math.max(0, Math.min(0.65, (0.12 + (o.data.attributes.block - 50) * 0.004 + Math.min(0.4, margin) * 0.6) * near * (0.15 + 0.85 * timing * timing) * 1.4));
+      if (this.rng() < p) { this._swat(o, shooter, { ...b.pos }, HOOPS.find(h => h.side === sh.hoopSide) || this.targetHoop(shooter)); return; }
+    }
+  }
+
+  /** Put an actor somewhere with the ball (check ball / inbounds). */
+  placeWithBall(actor, pos, faceTo) {
+    for (const o of this.actors) { o.action = null; o.vel = v3(); o.onGround = true; o.pos.y = 0; o.prevShoot = false; o.ftMode = false; }
+    actor.pos = v3(pos.x, 0, pos.z);
+    if (faceTo) actor.facing = Math.atan2(faceTo.x - pos.x, faceTo.z - pos.z);
+    this.ball.shot = null;
+    this._giveBall(actor);
+  }
+
+  /** Plain-data copy of the world — what a server would broadcast to clients. */
+  snapshot() {
+    return JSON.parse(JSON.stringify({
+      time: this.time,
+      ball: { pos: this.ball.pos, vel: this.ball.vel, heldBy: this.ball.heldBy },
+      actors: this.actors.map(a => ({ id: a.id, pos: a.pos, vel: a.vel, facing: a.facing, hasBall: a.hasBall, action: a.action && { type: a.action.type, t: a.action.t }, stats: a.stats })),
+    }));
+  }
+}
