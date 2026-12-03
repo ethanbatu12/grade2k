@@ -1,3 +1,4 @@
+import { getOfficialPlayer } from '../cloud/official.js';
 // Game screen: wires GameSim (rules + physics) to three.js rendering, input, HUD, sound and saved stats.
 import * as THREE from 'three';
 import { GameSim, EMPTY_COMMAND } from './sim.js';
@@ -39,7 +40,7 @@ export async function startGame(app, playerId) {
   const mode = cfg.mode;
   let opp = null;
   if (mode !== 'shootaround') {
-    const src = cfg.opp && cfg.opp !== 'cpu' ? getPlayer(cfg.opp) : null;
+    const src = cfg.opp && cfg.opp !== 'cpu' ? getPlayer(cfg.opp) || getOfficialPlayer(cfg.opp) : null;
     opp = structuredClone(src || makeCpuPlayer(cfg.diff));
     opp.id = `cpu_${opp.id || 'x'}`;
     opp.team = 1;

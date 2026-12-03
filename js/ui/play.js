@@ -1,4 +1,5 @@
 import { getPlayers, getMyPlayerId, displayName, getStats } from '../store.js';
+import { loadOfficialPlayers, getOfficialPlayer } from '../cloud/official.js';
 import { calcOverall } from '../data/attributes.js';
 import { DIFFICULTY } from '../game/ai.js';
 import { playerCard, topbar, bindNav, esc, $, $$ } from './common.js';
@@ -18,11 +19,13 @@ export function renderPlaySetup(app) {
   const st = {
     mode: MODES.some(m => m.id === saved.mode && !m.soon) ? saved.mode : 'shootaround',
     pick: getMyPlayerId() && players.some(p => p.id === getMyPlayerId()) ? getMyPlayerId() : players[0]?.id || null,
-    opp: saved.opp && (saved.opp === 'cpu' || players.some(p => p.id === saved.opp)) ? saved.opp : 'cpu',
+    opp: saved.opp && (saved.opp === 'cpu' || players.some(p => p.id === saved.opp) || getOfficialPlayer(saved.opp)) ? saved.opp : 'cpu',
     diff: DIFFICULTY[saved.diff] ? saved.diff : 'pro',
     to: saved.to || 11,
   };
 
+  const localIds = new Set(players.map(p => p.id));
+  let official = [];
   const draw = () => {
     const vsCpu = st.mode !== 'shootaround';
     app.innerHTML = `
@@ -41,6 +44,7 @@ export function renderPlaySetup(app) {
             <select class="input" id="opp" style="width:100%">
               <option value="cpu" ${st.opp === 'cpu' ? 'selected' : ''}>Random CPU player (rated by difficulty)</option>
               ${players.map(p => `<option value="${p.id}" ${st.opp === p.id ? 'selected' : ''}>${esc(displayName(p))} · ${calcOverall(p.attributes, p.position)} OVR (CPU-controlled)</option>`).join('')}
+              ${official.length ? `<optgroup label="⭐ Official players">${official.map(p => `<option value="${p.id}" ${st.opp === p.id ? 'selected' : ''}>${esc(displayName(p))} · ${calcOverall(p.attributes, p.position)} OVR (CPU-controlled)</option>`).join('')}</optgroup>` : ''}
             </select></div>
           <div class="field"><label>Difficulty</label>
             <div class="seg" id="diff">${Object.entries(DIFFICULTY).map(([k, v]) => `<button data-v="${k}" class="${st.diff === k ? 'on' : ''}">${v.name}</button>`).join('')}</div></div>
@@ -83,4 +87,6 @@ export function renderPlaySetup(app) {
     location.hash = `#/game/${id}`;
   };
   draw();
+  // the owner's players can be picked as opponents too
+  loadOfficialPlayers().then(list => { official = list.filter(p => !localIds.has(p.id)); if (official.length && location.hash === '#/play') draw(); });
 }

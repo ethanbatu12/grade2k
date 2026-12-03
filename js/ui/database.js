@@ -2,6 +2,7 @@ import { getPlayers, deletePlayer, duplicatePlayer, addDemoPlayers, getMyPlayerI
 import { calcOverall, POSITIONS } from '../data/attributes.js';
 import { getArchetype } from '../data/archetypes.js';
 import { playerCard, topbar, bindNav, esc, confirmModal, toast, $ } from './common.js';
+import { loadOfficialPlayers } from '../cloud/official.js';
 
 const state = { q: '', sort: 'overall', dir: 'desc', pos: 'ALL' };
 
@@ -25,12 +26,31 @@ export function renderDatabase(app) {
       </label>
       <button class="btn small" id="dir" title="Flip sort order">${state.dir === 'desc' ? '↓ High→Low' : '↑ Low→High'}</button>
     </div>
+    <div id="official"></div>
     <div id="list"></div>
   </div>`;
   bindNav(app);
 
   const list = $('#list', app);
+  const offEl = $('#official', app);
+  let official = [];
+  const match = (p) => {
+    const q = state.q.trim().toLowerCase();
+    return (state.pos === 'ALL' || p.position === state.pos) && (!q || [p.name, p.nickname, String(p.number), p.position, getArchetype(p).name].some(v => String(v || '').toLowerCase().includes(q)));
+  };
+  const sortFn = (a, b) => { const s = SORTS[state.sort]; const x = s.get(a), y = s.get(b); const c = x < y ? -1 : x > y ? 1 : 0; return state.dir === 'asc' ? c : -c; };
+  const drawOfficial = () => {
+    const mine = new Set(getPlayers().map(p => p.id));
+    const rows = official.filter(p => !mine.has(p.id)).filter(match).sort(sortFn);
+    offEl.innerHTML = rows.length ? `<h2 style="margin:4px 0 4px">⭐ Official players</h2>
+      <p class="muted" style="margin:0 0 12px;font-size:13px">Made by the game's owner — everyone sees these. Play against them in Play → vs a player.</p>
+      <div class="grid">${rows.map(p => playerCard(p, { actions: `<button class="btn small" data-view="${esc(p.id)}">View stats</button>` })).join('')}</div>
+      <h2 style="margin:22px 0 4px">Your players</h2>` : '';
+  };
+  offEl.addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (b) location.hash = `#/player/${b.dataset.view}`; });
+  loadOfficialPlayers(true).then(list => { official = list; drawOfficial(); });
   const draw = () => {
+    drawOfficial();
     const all = getPlayers();
     const me = getMyPlayerId();
     if (!all.length) {

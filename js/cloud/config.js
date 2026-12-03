@@ -6,3 +6,7 @@
 // ============================================================
 export const SUPABASE_URL = 'https://lupvigbesjuivabqmfev.supabase.co';
 export const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_0vmtpvfjZXFPO86yLujJGg_nav3GkEx';
+
+// The game owner's account (ethanbatu). Their players show up in everyone's Player Database.
+// (An account id is not a secret — it's how the public player list is filtered.)
+export const OWNER_USER_ID = '58e41641-7690-4ef1-ada9-364ec42ba169';

@@ -51,7 +51,7 @@ export function playerCard(p, { actions = '', clickable = false, mine = false, e
     </div>
     <div class="card-body">
       <div class="card-name">${esc(displayName(p))}</div>
-      <div class="card-sub">#${esc(p.number)} · ${esc(POSITION_NAMES[p.position] || p.position)} · ${fmtHeight(p.heightIn)} · ${esc(p.weightLb)} lb${p.id ? ` · <b>Lv ${playerLevel(p.id)}</b>` : ''}</div>
+      <div class="card-sub">#${esc(p.number)} · ${esc(POSITION_NAMES[p.position] || p.position)} · ${fmtHeight(p.heightIn)} · ${esc(p.weightLb)} lb${p.id ? ` · <b>Lv ${p.official ? p.level : playerLevel(p.id)}</b>` : ''}</div>
       <div class="arch"><i style="background:${arch.color}"></i>${esc(arch.name)}</div>
       ${badges.length ? `<div class="badge-row">${top}${badges.length > 6 ? `<span class="muted" style="font-size:12px;align-self:center">+${badges.length - 6}</span>` : ''}</div>` : ''}
     </div>
