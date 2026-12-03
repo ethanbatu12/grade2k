@@ -2,6 +2,7 @@ import { getPlayers, getStats, resetAllStats, displayName } from '../store.js';
 import { calcOverall } from '../data/attributes.js';
 import { getArchetype } from '../data/archetypes.js';
 import { topbar, bindNav, esc, $, confirmModal, toast } from './common.js';
+import { canCreatePlayers } from '../cloud/sync.js';
 
 const pct = (m, a) => a ? (m / a) * 100 : null;
 const fmtPct = (v) => v == null ? '—' : `${v.toFixed(1)}%`;
@@ -17,7 +18,7 @@ export function renderStats(app) {
   app.innerHTML = `
   <div class="screen">
     ${topbar('Stats & Leaderboards', players.length ? '<button class="btn small danger" id="reset">Reset all stats</button>' : '')}
-    ${!players.length ? `<div class="panel empty"><h2>No players yet</h2><button class="btn primary" data-nav="#/create">Create a Player</button></div>` : `
+    ${!players.length ? `<div class="panel empty"><h2>No players yet</h2>${canCreatePlayers() ? '<button class="btn primary" data-nav="#/create">Create a Player</button>' : '<p class="muted">Stats show up here for your own players.</p>'}</div>` : `
     <div class="lb-grid">
       ${board('Top Overall', by(x => x.ovr))}
       ${board('Most Points', by(x => x.s.pts || null))}

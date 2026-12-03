@@ -1,5 +1,6 @@
 import { getPlayers, getMyPlayerId, displayName, getStats } from '../store.js';
 import { loadOfficialPlayers, getOfficialPlayer } from '../cloud/official.js';
+import { canCreatePlayers } from '../cloud/sync.js';
 import { calcOverall } from '../data/attributes.js';
 import { DIFFICULTY } from '../game/ai.js';
 import { playerCard, topbar, bindNav, esc, $, $$ } from './common.js';
@@ -60,8 +61,8 @@ export function renderPlaySetup(app) {
           const s = getStats(p.id);
           return playerCard(p, { clickable: true, extraClass: p.id === st.pick ? 'on' : '', actions: s.games ? `<span class="muted" style="font-size:12px">1v1 record ${s.wins}-${s.games - s.wins}</span>` : '' });
         }).join('')}</div>` : `
-          <p class="muted">You haven't created anyone yet. You can jump in as a 60-overall Rookie, or create yourself first.</p>
-          <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn primary" id="rookie">Play as Rookie</button><button class="btn" data-nav="#/create">Create a Player</button></div>`}
+          <p class="muted">${canCreatePlayers() ? "You haven't created anyone yet. You can jump in as a 60-overall Rookie, or create yourself first." : 'Pick one of the ⭐ official players below, or jump in as a 60-overall Rookie.'}</p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn primary" id="rookie">Play as Rookie</button>${canCreatePlayers() ? '<button class="btn" data-nav="#/create">Create a Player</button>' : ''}</div>`}
         ${official.length ? `<h2 style="margin-top:20px">⭐ Or play as an official player</h2>
           <p class="muted" style="margin-top:-6px;font-size:13px">Made by the game's owner. You can play as them, but not edit them.</p>
           <div class="pick-grid">${official.map(p => playerCard(p, { clickable: true, extraClass: p.id === st.pick ? 'on' : '' })).join('')}</div>` : ''}

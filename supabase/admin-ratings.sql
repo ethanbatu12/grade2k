@@ -10,6 +10,11 @@ begin
     if (select count(*) from public.players where user_id = new.user_id) >= 60 then
       raise exception 'You can save up to 60 players';
     end if;
+    -- only the admin can create new players: anyone else's new player is quietly not saved
+    -- (an upsert of a player that already exists still goes through as an update)
+    if not admin and not exists (select 1 from public.players where id = new.id) then
+      return null;
+    end if;
     if not admin then
       -- everyone else's new players start with every rating at 60
       new.attributes := (select coalesce(jsonb_object_agg(key, 60), '{}'::jsonb) from jsonb_object_keys(new.attributes) key);

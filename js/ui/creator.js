@@ -2,7 +2,7 @@ import { ATTRIBUTES, ATTR_GROUPS, POSITIONS, POSITION_NAMES, TEMPLATES, calcOver
 import { ARCHETYPES, rankArchetypes, getArchetype } from '../data/archetypes.js';
 import { getBadges } from '../data/badges.js';
 import { newPlayer, getPlayer, savePlayer, deletePlayer, duplicatePlayer, fmtHeight, displayName, getMyPlayerId, setMyPlayerId, getPlayers } from '../store.js';
-import { ratingsLocked } from '../cloud/sync.js';
+import { ratingsLocked, canCreatePlayers } from '../cloud/sync.js';
 import { playerCard, topbar, bindNav, esc, $, $$, confirmModal, toast, ovrColor, badgeChip } from './common.js';
 
 const SKINS = ['#f6d7c3', '#f1c27d', '#e0ac69', '#c68642', '#8d5524', '#5c3a21', '#3b2416'];
@@ -18,6 +18,10 @@ export function renderCreator(app, id) {
     app.innerHTML = `<div class="screen">${topbar('Player not found')}<p class="muted">That player was deleted.</p></div>`;
     bindNav(app);
     return;
+  }
+  if (!editing && !canCreatePlayers()) {
+    app.innerHTML = `<div class="screen">${topbar('Create a Player')}<div class="panel empty"><h2>Pick a player</h2><p class="muted">Only the game's owner can create players. Choose one of the ⭐ official players in Play Now or Play Online.</p><button class="btn primary" data-nav="#/play">Play Now</button></div></div>`;
+    bindNav(app); return;
   }
   const p = editing ? structuredClone(existing) : newPlayer();
   if (!editing) p.number = Math.floor(Math.random() * 99) + 1;
@@ -252,11 +256,12 @@ export function renderCreator(app, id) {
         deletePlayer(p.id); toast('Player deleted'); done(); location.hash = '#/db';
       }
     };
-    $('#dup', app).onclick = async () => {
+    if (!canCreatePlayers()) $('#dup', app)?.remove();
+    $('#dup', app) && ($('#dup', app).onclick = async () => {
       if (dirty() && !(await confirmModal('Duplicate without saving?', 'The copy is made from the last saved version. Your unsaved changes here will be lost.', 'Duplicate', false))) return;
       const copy = duplicatePlayer(p.id);
       if (copy) { toast('Duplicated — now editing the copy'); done(); location.hash = `#/edit/${copy.id}`; }
-    };
+    });
   }
   updateSide();
   return done;

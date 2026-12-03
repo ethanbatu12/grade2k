@@ -3,6 +3,7 @@ import { ATTRIBUTES, ATTR_GROUPS } from '../data/attributes.js';
 import { getArchetype } from '../data/archetypes.js';
 import { getBadges } from '../data/badges.js';
 import { playerCard, topbar, bindNav, esc, $, badgeChip } from './common.js';
+import { canCreatePlayers } from '../cloud/sync.js';
 
 const pct = (m, a) => a ? `${Math.round((m / a) * 100)}%` : '—';
 
@@ -12,8 +13,8 @@ export function renderMyPlayer(app) {
 
   if (!players.length) {
     app.innerHTML = `<div class="screen">${topbar('MyPLAYER')}
-      <div class="panel empty"><h2>Create yourself first</h2><p class="muted">Your MyPLAYER is the player that represents you.</p>
-      <button class="btn primary" data-nav="#/create">Create a Player</button></div></div>`;
+      <div class="panel empty"><h2>No MyPLAYER yet</h2><p class="muted">${canCreatePlayers() ? 'Your MyPLAYER is the player that represents you.' : 'Only the game\'s owner can create players — play as one of the ⭐ official players instead.'}</p>
+      ${canCreatePlayers() ? '<button class="btn primary" data-nav="#/create">Create a Player</button>' : '<button class="btn primary" data-nav="#/play">Play Now</button>'}</div></div>`;
     bindNav(app);
     return;
   }

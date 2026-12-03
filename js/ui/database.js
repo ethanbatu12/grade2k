@@ -3,6 +3,7 @@ import { calcOverall, POSITIONS } from '../data/attributes.js';
 import { getArchetype } from '../data/archetypes.js';
 import { playerCard, topbar, bindNav, esc, confirmModal, toast, $ } from './common.js';
 import { loadOfficialPlayers } from '../cloud/official.js';
+import { canCreatePlayers } from '../cloud/sync.js';
 
 const state = { q: '', sort: 'overall', dir: 'desc', pos: 'ALL' };
 
@@ -17,7 +18,7 @@ const SORTS = {
 export function renderDatabase(app) {
   app.innerHTML = `
   <div class="screen">
-    ${topbar('Player Database', '<button class="btn primary" data-nav="#/create">+ Create a Player</button>')}
+    ${topbar('Player Database', canCreatePlayers() ? '<button class="btn primary" data-nav="#/create">+ Create a Player</button>' : '')}
     <div class="toolbar">
       <input class="input search" id="q" type="search" placeholder="Search name, nickname, number, archetype…" value="${esc(state.q)}">
       <div class="chips" id="pos">${['ALL', ...POSITIONS].map(p => `<button class="chip ${state.pos === p ? 'on' : ''}" data-p="${p}">${p}</button>`).join('')}</div>
@@ -45,7 +46,7 @@ export function renderDatabase(app) {
     offEl.innerHTML = rows.length ? `<h2 style="margin:4px 0 4px">⭐ Official players</h2>
       <p class="muted" style="margin:0 0 12px;font-size:13px">Made by the game's owner — everyone sees these. Play against them in Play → vs a player.</p>
       <div class="grid">${rows.map(p => playerCard(p, { actions: `<button class="btn small" data-view="${esc(p.id)}">View stats</button>` })).join('')}</div>
-      <h2 style="margin:22px 0 4px">Your players</h2>` : '';
+      ${getPlayers().length ? '<h2 style="margin:22px 0 4px">Your players</h2>' : ''}` : '';
   };
   offEl.addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (b) location.hash = `#/player/${b.dataset.view}`; });
   loadOfficialPlayers(true).then(list => { official = list; drawOfficial(); });
@@ -53,6 +54,7 @@ export function renderDatabase(app) {
     drawOfficial();
     const all = getPlayers();
     const me = getMyPlayerId();
+    if (!all.length && !canCreatePlayers()) { list.innerHTML = ''; return; }
     if (!all.length) {
       list.innerHTML = `
         <div class="panel empty">
@@ -81,7 +83,7 @@ export function renderDatabase(app) {
       mine: p.id === me,
       actions: `
         <button class="btn small" data-act="edit">Edit</button>
-        <button class="btn small" data-act="dup">Duplicate</button>
+        ${canCreatePlayers() ? '<button class="btn small" data-act="dup">Duplicate</button>' : ''}
         <button class="btn small" data-act="me" ${p.id === me ? 'disabled' : ''}>${p.id === me ? 'Is you' : 'This is me'}</button>
         <button class="btn small danger" data-act="del">Delete</button>`,
     })).join('')}</div>` : `<div class="panel empty"><h2>No matches</h2><p class="muted">Try a different search or position.</p></div>`;
@@ -95,7 +97,7 @@ export function renderDatabase(app) {
     if (!p) return;
     switch (btn.dataset.act) {
       case 'edit': location.hash = `#/edit/${id}`; break;
-      case 'dup': duplicatePlayer(id); toast(`Duplicated ${displayName(p)}`); draw(); break;
+      case 'dup': if (!canCreatePlayers()) break; duplicatePlayer(id); toast(`Duplicated ${displayName(p)}`); draw(); break;
       case 'me': setMyPlayerId(id); toast(`${displayName(p)} is now your MyPLAYER`); draw(); break;
       case 'del':
         if (await confirmModal(`Delete ${displayName(p)}?`, 'This removes the player and their practice stats from this browser. It cannot be undone.')) {

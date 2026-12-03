@@ -24,6 +24,8 @@ let admin = false;
  *  (the server enforces it for saved players, and online games use the server's ratings). */
 export const ratingsLocked = () => !admin;
 export const syncIsAdmin = () => !!user && admin;
+/** Only the admin account (ethanbatu) can create players; everyone else plays as the official players. */
+export const canCreatePlayers = () => !!user && admin;
 
 /** Pull the server's ratings for my players into this device (the admin may have changed them). */
 async function pullOfficialRatings() {
@@ -176,6 +178,8 @@ export async function startSync(u, { askImport } = {}) {
   if (merged.profile && !merged.profile.displayName) merged.profile.displayName = publishedName || u.user_metadata?.display_name || (u.email || '').split('@')[0];
   applySaveBlob(merged);
   admin = await isAdmin().catch(() => false);
+  // the admin's Create buttons appear once we know: redraw the menu-type pages
+  if (admin && /^#?\/?(db|play|online|myplayer|stats)?$/.test(location.hash)) window.dispatchEvent(new HashChangeEvent('hashchange'));
   unsub = onChange(schedule);
   window.addEventListener('online', upload);
   window.addEventListener('pagehide', flush);

@@ -51,7 +51,7 @@ export function renderOnlineMenu(app) {
         <h2 style="margin-top:18px">2 · Your player</h2>
         ${players.length || official.length ? `<select class="input" id="pl" style="max-width:420px">${players.map(p => `<option value="${esc(p.id)}" ${p.id === pid ? 'selected' : ''}>${esc(displayName(p))} · ${calcOverall(p.attributes, p.position)} OVR · Lv ${levelOf(p.id)}</option>`).join('')}
           ${official.length ? `<optgroup label="⭐ Official players (play as, can't edit)">${official.map(p => `<option value="${esc(p.id)}" ${p.id === pid ? 'selected' : ''}>${esc(displayName(p))} · ${calcOverall(p.attributes, p.position)} OVR</option>`).join('')}</optgroup>` : ''}</select>`
-          : '<p class="muted">You need a player first. <a href="#/create">Create one</a>.</p>'}
+          : '<p class="muted">Loading the ⭐ official players…</p>'}
         <div class="field" style="margin-top:12px;max-width:420px"><label for="nm">Name in the lobby</label><input class="input" id="nm" maxlength="20" value="${esc(myName())}" placeholder="Your name"></div>
         <p class="muted" style="font-size:13px;margin:6px 0 0">${signedIn ? '✅ Signed in — your stats, wins and losses save to your account.' : '⚠️ Playing as a guest — you can play, but stats only save when you\'re signed in.'}</p>
       </div>

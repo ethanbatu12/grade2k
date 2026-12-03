@@ -1,7 +1,7 @@
 import { getPlayers, getPlayer, getMyPlayerId, getProfile, getProg } from '../store.js';
 import { levelFromXp, rankFor } from '../data/levels.js';
 import { getMode, isConfigured, isAdmin } from '../cloud/cloud.js';
-import { onSyncStatus } from '../cloud/sync.js';
+import { onSyncStatus, canCreatePlayers } from '../cloud/sync.js';
 
 const getMyPlayer = () => { const id = getMyPlayerId(); return id ? getPlayer(id) : null; };
 import { playerCard, esc, bindNav } from './common.js';
@@ -35,7 +35,7 @@ export async function renderMenu(app) {
     <nav class="menu-left">
       <h1 class="wordmark"><span class="g">GRADE</span> <span class="k">2K</span></h1>
       <p class="tag">Your class. Your ratings. Your court.</p>
-      ${ITEMS.filter(it => !it.online || isConfigured()).map((it, i) => it.soon
+      ${ITEMS.filter(it => (!it.online || isConfigured()) && (it.nav !== '#/create' || canCreatePlayers())).map((it, i) => it.soon
         ? `<button class="menu-item disabled" aria-disabled="true" title="${esc(it.soon)}">${esc(it.label)} <span class="pill soon">${esc(it.soon)}</span></button>`
         : `<button class="menu-item" data-nav="${it.nav}" ${i === 0 ? 'autofocus' : ''}>${esc(it.label)}</button>`).join('')}
       <div class="menu-foot">Stage 1 · ${count} player${count === 1 ? '' : 's'} · ${online ? 'saved to your Supabase account' : 'saved in this browser only'}</div>
@@ -46,8 +46,9 @@ export async function renderMenu(app) {
         ${me ? playerCard(me, { mine: true, clickable: true }) : `
           <div class="panel">
             <h2>Start here</h2>
-            <p class="muted" style="margin-top:0">Create yourself, set your ratings, then take the court in Play Now.</p>
-            <button class="btn primary" data-nav="#/create">Create a Player</button>
+            ${canCreatePlayers() ? `<p class="muted" style="margin-top:0">Create yourself, set your ratings, then take the court in Play Now.</p>
+            <button class="btn primary" data-nav="#/create">Create a Player</button>` : `<p class="muted" style="margin-top:0">Pick one of the ⭐ official players and take the court.</p>
+            <button class="btn primary" data-nav="#/play">Play Now</button>`}
           </div>`}
       </div>
     </section>
