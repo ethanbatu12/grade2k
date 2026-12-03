@@ -142,7 +142,7 @@ export const DEFAULT_KEYBINDS = {
 const V3_ACTIONS = ['shoot', 'sprint', 'shiftLock', 'cross', 'hesi', 'stepback', 'spin', 'btb', 'btl', 'finish', 'camera'];
 export const KEYBIND_LABELS = {
   forward: 'Move forward', back: 'Move back', left: 'Move left', right: 'Move right',
-  jump: 'Jump', shoot: 'Shoot (hold & release) — near the rim on a drive it lays up / dunks', finish: 'Layup / Dunk only (near rim)',
+  jump: 'Jump / contest / rebound (ball loose)', shoot: 'Shoot (hold & release) — near the rim on a drive it lays up / dunks', finish: 'Layup / Dunk only (near rim)',
   defend: 'Defensive stance — hands out, slows the ball handler (hold, on defense)', steal: 'Steal (defense) / Post up (hold, with the ball)',
   cross: 'Crossover', euro: 'Euro step (with the ball)', btl: 'Between the legs', btb: 'Behind the back', spin: 'Spin move', hesi: 'Hesitation', stepback: 'Step-back', freeThrow: 'Pass (team games) / free-throw line (Shootaround)', camera: 'Switch camera', help: 'Show / hide controls', shiftLock: 'Shift lock on/off (camera locks behind you, mouse aims)',
 };

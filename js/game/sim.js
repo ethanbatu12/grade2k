@@ -14,7 +14,7 @@ const len2 = (x, z) => Math.hypot(x, z);
 const FT_SPOT = (hoop) => ({ x: hoop.x - hoop.side * (COURT.ftFromBaseline - COURT.hoopFromBaseline + 0.25), z: 0 });
 
 /** Everyone's top speed (no sprint button). */
-export const RUN_SPEED = 4.6;
+export const RUN_SPEED = 4.95;
 export const EMPTY_COMMAND = () => ({ moveX: 0, moveZ: 0, sprint: false, jump: false, shoot: false, finish: false, freeThrow: false, defend: false, steal: false, post: false, pass: false, passTo: null, move: null, face: null });
 
 // Post moves (hold R with the ball near the basket, then a move key). post: true = strength/size drive them.
@@ -234,6 +234,27 @@ export class GameSim {
       a.vel.y = Math.sqrt(2 * GRAVITY * prof.maxJump);
       a.onGround = false;
       a.jumpedWithBall = a.hasBall;
+      // Space with the ball loose nearby (a missed shot / a loose ball): a rebound jump — you go up toward the
+      // ball with your hands up (extra reach while you're in the air). Better rebounders reach further.
+      const b = this.ball;
+      // (not while contesting a shot on its way up — that stays a normal contest / block jump)
+      const nearRim = HOOPS.some(h => len2(b.pos.x - h.x, b.pos.z - h.z) < 3.2);
+      const reboundPhase = !b.shot ? !b.pass : (b.shot.resolved || (b.vel.y < 0 && nearRim));
+      if (!a.hasBall && !b.heldBy && !b.dead && reboundPhase) {
+        const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, d = len2(dx, dz);
+        if (d < 3.6 && b.pos.y < 5.5) {
+          const rb = Math.max(a.data.attributes.offRebound ?? 60, a.data.attributes.defRebound ?? 60);
+          a.reboundUntil = this.time + 1.0;
+          a.reboundSkill = rb;
+          // lunge toward where the ball is going (not just where it is)
+          const lx = b.pos.x + b.vel.x * 0.25 - a.pos.x, lz = b.pos.z + b.vel.z * 0.25 - a.pos.z, ll = len2(lx, lz) || 1;
+          const lunge = Math.min(1.8, ll * 1.3);
+          a.vel.x = a.vel.x * 0.4 + lx / ll * lunge; a.vel.z = a.vel.z * 0.4 + lz / ll * lunge;
+          a.vel.y *= 1.04 + (rb - 60) * 0.0015; // a little more lift for good rebounders
+          a.facing = Math.atan2(dx, dz);
+          this.emit('reboundJump', { actorId: a.id });
+        }
+      }
       this.emit('jump', { actorId: a.id });
     }
 
@@ -802,11 +823,14 @@ export class GameSim {
         if (b.pass && a.id === b.pass.by && this.time - b.pass.t0 < 0.45) continue; // can't catch your own pass
         const rb = b.shot && b.shot.team === a.team ? a.data.attributes.offRebound : a.data.attributes.defRebound;
         // catching a pass: the target reaches for it; defenders only pick it off if it comes right at them
-        const reachR = (0.55 + (rb ?? 60) * 0.0025) * (b.pass && a.team !== b.pass.team ? 0.7 + (a.data.attributes.steal ?? 60) * 0.003 : 1) + (b.pass && b.pass.to === a.id ? 0.35 : 0);
+        // rebound jump (Space): hands up in the air = longer reach, higher grab, and you win close battles
+        const boarding = !b.pass && a.reboundUntil > this.time && !a.onGround;
+        const reachR = (0.55 + (rb ?? 60) * 0.0025) * (b.pass && a.team !== b.pass.team ? 0.7 + (a.data.attributes.steal ?? 60) * 0.003 : 1) + (b.pass && b.pass.to === a.id ? 0.35 : 0)
+          + (boarding ? 0.12 + (a.reboundSkill - 60) * 0.003 : 0);
         const dh = len2(b.pos.x - a.pos.x, b.pos.z - a.pos.z);
-        const top = a.pos.y + a.prof.reach + 0.05;
+        const top = a.pos.y + a.prof.reach + 0.05 + (boarding ? 0.12 : 0);
         if (dh < reachR && b.pos.y < top && b.pos.y > a.pos.y - 0.1) {
-          const score = (reachR - dh) + (rb ?? 60) * 0.004 + this.rng() * 0.15 + (b.pass && b.pass.to === a.id ? 0.6 : 0);
+          const score = (reachR - dh) + (rb ?? 60) * 0.004 + this.rng() * 0.15 + (b.pass && b.pass.to === a.id ? 0.6 : 0) + (boarding ? 0.1 : 0);
           if (score > bestScore) { best = a; bestScore = score; }
         }
       }
@@ -816,7 +840,8 @@ export class GameSim {
         this._resolveMissIfOpen();
         this._giveBall(best);
         const rebound = wasShot && (missedShot || b.shot?.resolved);
-        if (rebound) { best.stats.reb++; best.vel.x *= 0.3; best.vel.z *= 0.3; } // gather the rebound (don't fly out of bounds with it)
+        if (rebound) { best.stats.reb++; best.vel.x *= 0.3; best.vel.z *= 0.3; }
+        best.reboundUntil = 0; // gather the rebound (don't fly out of bounds with it)
         this.emit('pickup', { actorId: best.id, rebound: !!rebound, offensive: rebound && b.shot?.team === best.team, pass: !!pass });
         if (pass) {
           const passer = this.actorById(pass.by);

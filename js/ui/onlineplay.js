@@ -13,6 +13,7 @@ import { OWNER_USER_ID } from '../cloud/config.js';
 const playable = (id) => getPlayer(id) || getOfficialPlayer(id);
 import { getSyncUser, flushNow } from '../cloud/sync.js';
 import { MODES, newCode, cleanCode, joinRoom, currentRoom, clientId } from '../net/room.js';
+import { mountLobbyChat } from './chat.js';
 
 const PREF = 'grade2k.online.v1';
 const prefs = () => { try { return JSON.parse(localStorage.getItem(PREF)) || {}; } catch { return {}; } };
@@ -189,6 +190,7 @@ export async function renderLobby(app, m) {
   let alive = true;
   const link = `${location.origin}${location.pathname}#/room/${code}`;
 
+  let offChat = null, typed = null;
   const draw = () => {
     if (!alive) return;
     const ms = room.members(), cfg = cfgOf(), n = MODES[cfg.mode] || 1, host = room.host(), iAmHost = room.isHost();
@@ -218,6 +220,7 @@ export async function renderLobby(app, m) {
         </div>
       </div>
       <div class="two-col" style="margin-top:18px">${col(0)}${col(1)}</div>
+      <div class="panel lobby-chat" id="chat" style="margin-top:18px"></div>
       <div class="panel" style="margin-top:18px">
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
           <button class="btn" id="switch">Switch team</button>
@@ -230,7 +233,7 @@ export async function renderLobby(app, m) {
             <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="fill" ${cfg.cpuFill ? 'checked' : ''}> Fill empty spots with CPUs</label>
             <button class="btn primary" id="start" ${canStart ? '' : 'disabled'}>Start game</button>` : `<span class="muted">Waiting for ${esc(host?.name || 'the host')} to start…</span>`}
         </div>
-        <p class="muted" style="font-size:12px;margin:10px 0 0">${tooMany ? `⚠️ Too many players on one team for ${cfg.mode} — someone switch teams.` : !humansReady ? 'Waiting for everyone to press Ready.' : empty > 0 && !cfg.cpuFill ? `Waiting for ${empty} more player${empty === 1 ? '' : 's'} (or turn on CPU fill).` : 'Everyone\'s ready.'}</p>
+        <p class="muted" style="font-size:12px;margin:10px 0 0" id="lobby-note">${tooMany ? `⚠️ Too many players on one team for ${cfg.mode} — someone switch teams.` : !humansReady ? 'Waiting for everyone to press Ready.' : empty > 0 && !cfg.cpuFill ? `Waiting for ${empty} more player${empty === 1 ? '' : 's'} (or turn on CPU fill).` : 'Everyone\'s ready.'}</p>
       </div>
     </div>`;
     bindNav(app);
@@ -246,6 +249,12 @@ export async function renderLobby(app, m) {
     $('#diff', app)?.addEventListener('change', e => setCfg({ diff: e.target.value }));
     $('#fill', app)?.addEventListener('change', e => setCfg({ cpuFill: e.target.checked }));
     $('#start', app)?.addEventListener('click', () => hostStart(room));
+    // chat keeps what you were typing when the lobby redraws
+    const prev = typed; offChat?.(); offChat = mountLobbyChat($('#chat', app), room);
+    const ci = $('#chat input', app); if (ci && prev) { ci.value = prev.v; if (prev.f) { ci.focus(); ci.setSelectionRange(ci.value.length, ci.value.length); } }
+    ci?.addEventListener('input', () => { typed = { v: ci.value, f: true }; });
+    ci?.addEventListener('blur', () => { if (typed) typed.f = false; });
+    $('#chat form', app)?.addEventListener('submit', () => { typed = null; });
   };
   const offMembers = room.on('members', draw);
   const offStart = room.on('start', (g) => { room.game = g; location.hash = '#/online/play'; });
@@ -257,7 +266,7 @@ export async function renderLobby(app, m) {
     if (!noHostT) noHostT = setTimeout(() => { if (alive && !room.host()) { toast('The host left — the lobby closed'); room.leave(); location.hash = '#/online'; } }, 5000);
   });
   draw();
-  return () => { alive = false; clearTimeout(noHostT); offMembers(); offStart(); offLeft(); offHostWatch(); };
+  return () => { alive = false; clearTimeout(noHostT); offChat?.(); offMembers(); offStart(); offLeft(); offHostWatch(); };
 }
 
 async function hostStart(room) {

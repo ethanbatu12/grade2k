@@ -33,7 +33,7 @@ export async function joinRoom(code, me) {
   const emit = (ev, payload) => (handlers.get(ev) || []).forEach(fn => { try { fn(payload); } catch (e) { console.error(e); } });
   let state = {};
   ch.on('presence', { event: 'sync' }, () => { state = ch.presenceState(); emit('members', members()); });
-  for (const ev of ['lobby', 'start', 'input', 'snap', 'end', 'left', 'kick']) ch.on('broadcast', { event: ev }, ({ payload }) => emit(ev, payload));
+  for (const ev of ['lobby', 'start', 'input', 'snap', 'end', 'left', 'kick', 'chat']) ch.on('broadcast', { event: ev }, ({ payload }) => emit(ev, payload));
   const members = () => Object.entries(state).map(([key, metas]) => ({ cid: key, ...(metas[metas.length - 1] || {}) }))
     .sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0));
   let mine = { ...me, cid, joinedAt: me.joinedAt || Date.now() };

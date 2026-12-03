@@ -158,12 +158,19 @@ export async function startTeamGame(app, opts) {
   };
   let passPick = null; // teammate picked with a number key, sent with the next command
   const onKey = (e) => {
-    sfx.unlock(); if (e.code === 'Escape') { e.preventDefault(); setPaused(!paused); return; }
+    sfx.unlock(); if (chat?.isOpen()) return;
+    if (e.code === 'Escape') { e.preventDefault(); setPaused(!paused); return; }
     const m = /^(?:Digit|Numpad)([1-4])$/.exec(e.code);
     if (m && !e.repeat && !e.metaKey && !e.ctrlKey && passSlots[m[1] - 1] != null) { e.preventDefault(); passPick = sim.actors[passSlots[m[1] - 1]].id; }
   };
   const onMouse = () => sfx.unlock();
   window.addEventListener('keydown', onKey); window.addEventListener('mousedown', onMouse);
+  // online: chat (Enter to type). Your controls pause while the chat box is open.
+  let chat = null;
+  if (net) import('../ui/chat.js').then(({ mountGameChat }) => {
+    if (!alive) return;
+    chat = mountGameChat(root, net, { setTyping: (v) => { input.setEnabled(!v && !paused); if (v) input.down?.clear?.(); } });
+  }).catch(e => console.warn('chat', e));
   const onBeforeUnload = (e) => { if (!gameOver) { e.preventDefault(); e.returnValue = ''; } };
   window.addEventListener('beforeunload', onBeforeUnload);
 
@@ -439,6 +446,7 @@ export async function startTeamGame(app, opts) {
       else if (meA.held && meA.hasBall) hud.setPrompt(mates.length > 1 ? `Dribble picked up — shoot, pass (<kbd>1</kbd>${mates.length > 2 ? `–<kbd>${mates.length - 1}</kbd>` : ''} or <kbd>${pk('freeThrow')}</kbd>) or pivot (moving = travel)` : 'Dribble picked up — shoot or pivot (moving = travel)');
       else if (meA.posting) hud.setPrompt(`Posting up · <kbd>${pk('shoot')}</kbd> hook · <kbd>${pk('cross')}</kbd> drop step · <kbd>${pk('spin')}</kbd> spin · <kbd>${pk('hesi')}</kbd> shimmy · <kbd>${pk('stepback')}</kbd> fade`);
       else if (meA.hasBall && mates.length > 1) hud.setPrompt(`<kbd>1</kbd>${mates.length > 2 ? `–<kbd>${mates.length - 1}</kbd>` : ''} pass to that teammate · <kbd>${pk('freeThrow')}</kbd> quick pass · <kbd>${pk('shoot')}</kbd> shoot · quick tap = pump fake`);
+      else if (!holder && !sim.ball.dead) hud.setPrompt(`Loose ball — <kbd>${pk('jump')}</kbd> to go up for the rebound!`);
       else if (holder && holder.team !== myTeam) hud.setPrompt(`Defense: hold <kbd>${pk('defend')}</kbd> hands out (slows him) · <kbd>${pk('steal')}</kbd> steal · <kbd>${pk('jump')}</kbd> contest`);
       else hud.setPrompt('');
     }
@@ -475,5 +483,6 @@ export async function startTeamGame(app, opts) {
     renderer.dispose(); renderer.forceContextLoss?.();
     delete window.__grade2k;
     offs.forEach(f => f());
+    chat?.dispose();
   };
 }

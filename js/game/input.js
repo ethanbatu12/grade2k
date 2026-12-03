@@ -24,6 +24,7 @@ export class KeyboardMouseInput {
     this.duringMeta = new Set(); // keys pressed while ⌘ was down (macOS never sends their keyup)
     this._kd = (e) => {
       if (!this.enabled) return;
+      if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return; // typing in a box (chat)
       if (e.code === 'Escape') return;
       const code = norm(e.code);
       if (this._isBound(code)) e.preventDefault();

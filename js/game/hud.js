@@ -11,7 +11,7 @@ function controlsRows(k) {
     r('Shoot — hold, release in the green', k('shoot')),
     r('Drive at the rim + Shoot = layup / dunk', ''),
     r('Layup / Dunk only', k('finish')),
-    r('Jump / contest', k('jump')),
+    r('Jump / contest · rebound when the ball is loose', k('jump')),
     r('Crossover', k('cross')),
     r('Hesitation', k('hesi')),
     r('Step-back', k('stepback')),

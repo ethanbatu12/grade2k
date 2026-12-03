@@ -482,7 +482,7 @@ export async function startGame(app, playerId) {
     else if (auto) hud.setPrompt(`<kbd>${promptKeys.shoot}</kbd> ${verb}`);
     else if (opt) hud.setPrompt(`<kbd>${promptKeys.shoot}</kbd> Jumper · <kbd>${promptKeys.finish}</kbd> ${verb}`);
     else if (actor.ftMode && actor.hasBall && !actor.action) hud.setPrompt(`Free throw — hold <kbd>${promptKeys.shoot}</kbd>, release in the green`);
-    else if (!actor.hasBall && !sim.ball.heldBy && !actor.action) hud.setPrompt(opp ? 'Loose ball — go get it!' : `Go get the ball · or <kbd>${promptKeys.ft}</kbd> for the free-throw line`);
+    else if (!actor.hasBall && !sim.ball.heldBy && !actor.action) hud.setPrompt(opp ? `Loose ball — <kbd>${promptKeys.jump}</kbd> to go up for the rebound!` : `Go get the ball · or <kbd>${promptKeys.ft}</kbd> for the free-throw line`);
     else hud.setPrompt('');
 
     renderer.render(scene, camera);
