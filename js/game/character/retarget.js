@@ -159,8 +159,13 @@ export class MixamoBody {
       if (!o.isMesh) return;
       o.material = Array.isArray(o.material) ? o.material.map(m => m.clone()) : o.material.clone();
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
-        const n = `${m.name} ${o.name}`.toLowerCase();
+        const n = `${m.name} ${o.name}`.toLowerCase(), on = o.name.toLowerCase();
         if ('shininess' in m) m.shininess = Math.min(m.shininess, 30);
+        // many Mixamo characters share one material across every piece: go by the piece's own name first
+        if (/shirt|jersey|top|tank|torso|hoodie|jacket/.test(on)) { tint(m, c.jersey, m.map ? 0.75 : 1); continue; }
+        if (/short|pant|trouser|jean|bottom/.test(on)) { tint(m, c.shorts || c.jersey, m.map ? 0.7 : 1); continue; }
+        if (/shoe|sneaker|boot/.test(on)) { tint(m, c.shoes, m.map ? 0.55 : 1); continue; }
+        if (/hair|lash|brow|eye/.test(on)) continue;
         if (/joint/.test(n)) tint(m, c.jersey, 1);                                    // X/Y Bot: joints = team color
         else if (/alpha_body|surface/.test(n)) tint(m, c.skin, 0.85);                 // X/Y Bot: body = skin tone
         else if (/skin|body|face|head|arm|hand/.test(n)) { if (!m.map) tint(m, c.skin, 0.8); }

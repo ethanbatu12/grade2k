@@ -24,34 +24,34 @@ export async function renderMixamo(app) {
       <div class="two-col">
         <section class="panel">
           <h2>Realistic Mixamo bodies — your moves</h2>
-          <p class="muted" style="font-size:13px;margin-top:-6px">Upload one Mixamo character and every player gets a realistic body. <b>All the animation is still Grade 2K's own</b>: every crossover, hesi, step-back, spin, behind-the-back, between-the-legs, euro, shot, pass, layup and dunk — with the ball in the hands exactly like before. Each player keeps their height, wingspan, skin tone, team colors and (optionally) their own face and hair.</p>
+          <p class="muted" style="font-size:13px;margin-top:-6px"><b>Grade 2K now comes with a realistic Mixamo character built in</b> — everyone who plays (you and your friends) sees it automatically, nothing to upload. You can also try a different Mixamo character on this computer below. <b>All the animation is still Grade 2K's own</b>: every crossover, hesi, step-back, spin, behind-the-back, between-the-legs, euro, shot, pass, layup and dunk — with the ball in the hands exactly like before. Each player keeps their height, wingspan, skin tone, team colors and (optionally) their own face and hair.</p>
           <ol class="steps">
             <li>Go to <a href="https://www.mixamo.com" target="_blank" rel="noopener">mixamo.com</a> and sign in with a free Adobe account.</li>
             <li>Open the <b>Characters</b> tab and pick a character (athletic ones in plain clothes work best — they get recolored to each player's team colors).</li>
             <li>Click <b>Download</b> → Format <b>FBX Binary (.fbx)</b> · Pose <b>T-pose</b> → <b>Download</b>. (No animations needed.)</li>
             <li>Upload the file on the right, then watch the preview run through every move.</li>
-            <li>Turn it on for <b>your player only</b> first and play a game. When it looks right, switch to <b>everyone</b>.</li>
+            <li>That only changes it on <b>this computer</b>. To give everyone a new character, it has to go into the game files (assets/mixamo/character.glb).</li>
           </ol>
-          <p class="muted" style="font-size:12px">The file stays in this browser (it's too big for the cloud save) — upload it again on another computer. Turn it off any time to go back to the built-in Grade 2K characters.</p>
+          <p class="muted" style="font-size:12px">An uploaded file stays in this browser only. Remove it to go back to the game's character. Turn Mixamo bodies off any time to go back to the classic Grade 2K characters (helps on slow computers).</p>
         </section>
         <div class="sections">
           <section class="panel">
             <h2>Your character</h2>
             <div class="kb-row" style="gap:10px">
               <div style="min-width:0"><b>Mixamo character (.fbx, T-pose)</b>
-                <div class="muted" style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${files.character ? `✓ ${esc(files.character.name)} · ${mb(files.character.size)}` : 'Not uploaded yet'}</div></div>
+                <div class="muted" style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${files.character ? `✓ Your upload: ${esc(files.character.name)} · ${mb(files.character.size)}` : 'Using the game\'s character (everyone sees this one)'}</div></div>
               <div style="display:flex;gap:6px;flex:none">
-                <label class="btn small ${files.character ? '' : 'primary'}" style="margin:0">${files.character ? 'Replace' : 'Upload'}<input type="file" accept=".fbx" id="file" hidden></label>
+                <label class="btn small" style="margin:0">${files.character ? 'Replace' : 'Try my own'}<input type="file" accept=".fbx" id="file" hidden></label>
                 ${files.character ? '<button class="btn small danger" id="del">✕</button>' : ''}
               </div>
             </div>
             <div class="field" style="margin-top:12px"><label>Use it for</label>
-              <div class="seg" id="mode">${[['off', 'Off'], ['me', 'My player only (test)'], ['all', 'Everyone']].map(([k, l]) => `<button data-m="${k}" class="${mode === k ? 'on' : ''}" ${!files.character && k !== 'off' ? 'disabled' : ''}>${l}</button>`).join('')}</div></div>
+              <div class="seg" id="mode">${[['all', 'Everyone'], ['me', 'My player only'], ['off', 'Off (classic)']].map(([k, l]) => `<button data-m="${k}" class="${mode === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
             <label style="display:flex;gap:8px;align-items:center;font-size:14px"><input type="checkbox" id="heads" ${keepOwnHeads() ? 'checked' : ''}> Keep each player's own face &amp; hair</label>
           </section>
           <section class="panel">
             <h2>Preview — every move</h2>
-            <div id="pv" style="height:340px;border-radius:12px;overflow:hidden;background:#0b1220;display:grid;place-items:center;position:relative" class="muted">${files.character ? 'Loading…' : 'Upload a character to preview it here.'}</div>
+            <div id="pv" style="height:340px;border-radius:12px;overflow:hidden;background:#0b1220;display:grid;place-items:center;position:relative" class="muted">Loading…</div>
             <div class="chips" id="moves" style="margin-top:8px">${MOVES.map(([l], i) => `<button class="chip" data-mv="${i}">${l}</button>`).join('')}</div>
           </section>
         </div>
@@ -66,13 +66,13 @@ export async function renderMixamo(app) {
       await draw();
     });
     $('#del', app)?.addEventListener('click', async () => {
-      if (!(await confirmModal('Remove your Mixamo character?', 'Everyone goes back to the built-in characters. You can upload it again any time.', 'Remove'))) return;
-      await removeSlot('character'); setMixamoBodyMode('off'); location.reload();
+      if (!(await confirmModal('Remove your uploaded character?', "You'll go back to the game's own Mixamo character. You can upload it again any time.", 'Remove'))) return;
+      await removeSlot('character'); location.reload();
     });
     $('#mode', app).onclick = (e) => { const b = e.target.closest('[data-m]'); if (!b || b.disabled) return; setMixamoBodyMode(b.dataset.m); toast(b.dataset.m === 'off' ? 'Built-in characters' : b.dataset.m === 'me' ? 'Mixamo body on your player — go test it in a game' : 'Mixamo bodies on every player'); draw(); };
     $('#heads', app).onchange = (e) => { setKeepOwnHeads(e.target.checked); draw(); };
     preview?.dispose(); preview = null;
-    if (files.character) {
+    {
       try { preview = await mountPreview($('#pv', app)); }
       catch (e) { console.error(e); $('#pv', app).textContent = e.message || 'Could not read that character file. Re-download it from Mixamo as FBX Binary, T-pose.'; }
       $('#moves', app).onclick = (e) => { const b = e.target.closest('[data-mv]'); if (b) preview?.play(+b.dataset.mv); };

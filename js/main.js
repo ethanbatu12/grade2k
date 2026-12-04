@@ -15,6 +15,7 @@ import { mountSocial } from './ui/social.js';
 import { renderCareer, renderCareerNew, renderCareerPlay, renderHighlights, renderReplay, renderAnnouncerAdmin } from './ui/mycareer.js';
 import { renderProfile } from './ui/profile.js';
 import { renderMixamo } from './ui/mixamo.js';
+import { preloadMixamoBody } from './game/mixamo.js';
 import { renderGlobal, renderPlayerPage, renderAdmin, renderResetPassword } from './ui/online.js';
 import { getMode, setMode, isConfigured, currentUser } from './cloud/cloud.js';
 import { startSync } from './cloud/sync.js';
@@ -117,3 +118,4 @@ async function boot() {
 }
 mountSocial(); // friend-request / game-invite pop-ups on every screen
 boot();
+setTimeout(preloadMixamoBody, 1500);
