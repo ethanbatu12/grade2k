@@ -35,6 +35,16 @@ export function shotZone(pos, hoop) {
   return { type, dist, value: three ? 3 : 2 };
 }
 
+/**
+ * A shooter's range: how far out (from the rim, in meters) his jumper stays reliable. It grows with the
+ * 3-point rating — a 60 shooter is comfortable just past the arc (7.9 m), a 99 shooter out to ~9.4 m (deep
+ * "logo" range). Past it, everything falls off fast: the green window shrinks, the make chance drops and
+ * even a perfect release can miss.
+ */
+export function shotRange(p) { return COURT.threeR + 0.65 + Math.max(0, (p.attributes?.threePoint ?? 60) - 60) * 0.038; }
+/** 0 inside your range … 1 = way past it (about 3 m further). */
+export const beyondRange = (p, dist) => Math.max(0, Math.min(1, (dist - shotRange(p)) / 3));
+
 /** Shot meter settings: how long it takes to fill and how wide the green window is. */
 /**
  * Shot meter. Two green zones around the target:
@@ -47,7 +57,8 @@ export function meterFor(p, kind, dist = 4, coverage = 0) {
   const a = p.attributes;
   const rating = kind === 'ft' ? a.freeThrow : kind === 'three' ? a.threePoint : kind === 'close' ? a.closeShot : a.midRange;
   const qt = kind === 'ft' ? 0 : badgeLevel(p, 'quick-trigger');
-  const distF = kind === 'ft' ? 1 : Math.max(0.5, Math.min(1.15, 1.15 - 0.045 * Math.max(0, dist - 2)));
+  // farther = a smaller green window; past your range it shrinks a lot more
+  const distF = kind === 'ft' ? 1 : Math.max(0.3, Math.min(1.15, 1.15 - 0.05 * Math.max(0, dist - 2))) * (1 - 0.65 * beyondRange(p, dist));
   const coverF = 1 - 0.5 * coverage;
   // sized for a 0.42s meter: a 75-rated open three gets about ±27ms light green and ±12ms dark green
   const window = (0.033 + rating * 0.00052 + qt * 0.006 + (kind === 'ft' ? 0.008 : 0)) * distF * coverF * (p.form?.window || 1);
@@ -67,8 +78,9 @@ export function baseChance(p, kind, dist, moveSpeed = 0, coverage = 0) {
   let c;
   switch (kind) {
     case 'close': c = 0.30 + a.closeShot * 0.0058 + lvl('soft-touch') * 0.02; break;
-    case 'mid':   c = 0.16 + a.midRange * 0.0048 - Math.max(0, dist - 3) * 0.015 + lvl('mid-maestro') * 0.025; break;
-    case 'three': c = 0.08 + a.threePoint * 0.0045 - Math.max(0, dist - COURT.threeR) * 0.06 + lvl('splash-zone') * 0.025; break;
+    // every step back costs a little; past your range it costs a lot
+    case 'mid':   c = 0.19 + a.midRange * 0.0048 - Math.max(0, dist - 3) * 0.022 + lvl('mid-maestro') * 0.025; break;
+    case 'three': c = 0.09 + a.threePoint * 0.0045 - Math.max(0, dist - COURT.threeR) * 0.04 - beyondRange(p, dist) * 0.3 + lvl('splash-zone') * 0.025; break;
     case 'ft':    c = 0.25 + a.freeThrow * 0.0068 + lvl('charity-stripe') * 0.02; break;
     case 'layup': c = 0.38 + (moveSpeed > 2 ? a.drivingLayup : a.closeShot) * 0.0055 + lvl('soft-touch') * 0.025; break;
     case 'dunk':  c = 0.55 + (moveSpeed > 2 ? a.drivingDunk : a.standingDunk) * 0.0045 + lvl('rim-wrecker') * 0.02; break;
@@ -95,11 +107,15 @@ export function gradeTiming(meter, release) {
 }
 
 /** Final make chance. Dark green always goes in; light green is strong but distance and coverage still count. */
-export function finalChance(base, timing, dist, coverage = 0) {
-  // perfect: automatic when open; a good contest can still bother it, smothered is nearly hopeless
-  if (timing.dark) return coverage < 0.35 ? 1 : Math.max(0.05, 1 - (coverage - 0.35) * 1.5);
+export function finalChance(base, timing, dist, coverage = 0, p = null) {
+  const over = p ? beyondRange(p, dist) : Math.max(0, Math.min(1, (dist - 8.2) / 3));
+  // perfect: automatic when open and in your range; past your range even a perfect release can miss
+  if (timing.dark) {
+    const rangeCap = 1 - over * 0.8;                       // 1 m past range ≈ 73% · 3 m past (half court-ish) ≈ 20%
+    return coverage < 0.35 ? rangeCap : Math.max(0.03, (1 - (coverage - 0.35) * 1.5) * rangeCap);
+  }
   if (timing.green) {
-    const distCap = dist > 9.5 ? 0.5 : dist > 8.5 ? 0.7 : dist > 7.5 ? 0.8 : 0.88;
+    const distCap = (dist > 9.5 ? 0.62 : dist > 8.5 ? 0.76 : dist > 7.5 ? 0.82 : dist > 5.5 ? 0.86 : 0.9) * (1 - over * 0.85);
     // a light green is NOT safe under pressure: every bit of contest (and better defenders contest more) cuts it
     const cap = distCap * openFactor(coverage) * (1 - 0.2 * coverage);
     return Math.max(0.01, Math.min(cap, base + 0.3));

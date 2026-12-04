@@ -22,6 +22,8 @@ export function renderSettings(app) {
           <div class="set-row"><span>Sound volume</span><input type="range" min="0" max="1" step="0.05" id="vol" value="${s.volume}" style="max-width:180px"></div>
           <div class="set-row"><span>🎙️ Announcer (spoken commentary)</span><input type="checkbox" id="ann" ${s.announcer !== false ? 'checked' : ''}></div>
           <div class="set-row"><span>Announcer volume <button class="btn small" id="annTest" type="button">Test</button></span><input type="range" min="0" max="1" step="0.05" id="annVol" value="${s.announcerVolume ?? 0.9}" style="max-width:180px"></div>
+          <div class="set-row"><span>Announcer voice</span><select class="input" id="annVoice" style="max-width:260px"><option value="">Most natural (automatic)</option></select></div>
+          <p class="muted" style="font-size:12px;margin:0 0 6px">Voices come from your browser. The most human ones: <b>Microsoft Edge</b> "Natural" voices (best), Mac "Enhanced"/"Premium" voices (download them in System Settings → Accessibility → Spoken Content → System voice → Manage Voices), or Chrome's "Google" voices.</p>
           <div class="set-row"><span>Camera distance</span>
             <div class="seg" id="cam" style="min-width:220px">${['close', 'default', 'far'].map(v => `<button data-v="${v}" class="${s.cameraDistance === v ? 'on' : ''}">${v[0].toUpperCase() + v.slice(1)}</button>`).join('')}</div></div>
           <div class="set-row"><span>Show make % with shot feedback</span><input type="checkbox" id="details" ${s.showShotDetails ? 'checked' : ''}></div>
@@ -99,6 +101,15 @@ export function renderSettings(app) {
   $('#vol', app).oninput = (e) => { s.volume = Number(e.target.value); save(); };
   $('#ann', app).onchange = (e) => { s.announcer = e.target.checked; save(); };
   $('#annVol', app).oninput = (e) => { s.announcerVolume = Number(e.target.value); save(); };
+  import('../game/announcer.js').then(({ englishVoices, voiceScore, setAnnouncerVoice }) => {
+    const fill = () => {
+      const sel = $('#annVoice', app); if (!sel) return;
+      const vs = englishVoices();
+      sel.innerHTML = '<option value="">Most natural (automatic)</option>' + vs.map(v => `<option value="${esc(v.name)}" ${s.announcerVoice === v.name ? 'selected' : ''}>${voiceScore(v) >= 70 ? '⭐ ' : ''}${esc(v.name)} (${esc(v.lang)})</option>`).join('');
+    };
+    fill(); speechSynthesis?.addEventListener?.('voiceschanged', fill);
+    $('#annVoice', app).onchange = (e) => { s.announcerVoice = e.target.value || null; save(); setAnnouncerVoice(s.announcerVoice); };
+  }).catch(() => {});
   $('#annTest', app).onclick = async () => {
     const { Announcer, announcerSupported } = await import('../game/announcer.js');
     if (!announcerSupported()) { toast('This browser can\'t speak — try Chrome, Edge or Safari'); return; }

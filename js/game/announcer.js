@@ -5,21 +5,50 @@
 //  - no line repeats until lots of others have played
 //  - official players get their own nickname, phrases and jokes (Admin → Announcer, saved in Supabase)
 import { GENERIC, PLAYER_DEFAULTS } from '../data/announcer-lines.js';
+import { getSettings } from '../store.js';
 
 const P = { low: 1, mid: 2, high: 3, huge: 4, max: 5 };
 const supported = () => typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
 
-let voicePick = null;
+// ---------------- voices ----------------
+// Browsers ship very different voices. The "neural" ones sound close to a real person:
+//   Edge (Windows/Mac): "Microsoft Guy/Andrew/Brian/Christopher Online (Natural)"
+//   Mac (Safari/Chrome): downloaded "Enhanced"/"Premium" voices (System Settings → Accessibility → Spoken Content)
+//   Chrome: "Google US English" / "Google UK English Male"
+// We score every English voice and use the most natural-sounding one (or the one you picked in Settings).
+const NOVELTY = /albert|bad news|bahh|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|junior|ralph|kathy|fred|grandma|grandpa|eddy|flo|reed|rocko|sandy|shelley/i;
+export function voiceScore(v) {
+  if (!/^en[-_]/i.test(v.lang) || NOVELTY.test(v.name)) return -1;
+  let s = 0;
+  if (/natural|neural/i.test(v.name)) s += 100;                 // Edge's AI voices — the most human
+  if (/premium/i.test(v.name)) s += 80;
+  if (/enhanced/i.test(v.name)) s += 70;
+  if (/online/i.test(v.name)) s += 30;
+  if (/google/i.test(v.name)) s += 40;
+  if (/(guy|andrew|brian|christopher|eric|roger|steffan|davis|tony|jason|evan|nathan|tom|aaron|daniel|alex|arthur|oliver)/i.test(v.name)) s += 15; // sports-caster-ish male voices
+  if (/en[-_]us/i.test(v.lang)) s += 6; else if (/en[-_]gb/i.test(v.lang)) s += 4;
+  if (v.localService === false) s += 5;
+  return s;
+}
+export function englishVoices() {
+  if (!supported()) return [];
+  return speechSynthesis.getVoices().filter(v => voiceScore(v) >= 0).sort((a, b) => voiceScore(b) - voiceScore(a));
+}
+let voicePick = null, wantVoice = null;
 function pickVoice() {
   if (!supported()) return null;
   const vs = speechSynthesis.getVoices();
   if (!vs.length) return null;
-  const en = vs.filter(v => /^en[-_]/i.test(v.lang));
-  const pref = [/daniel/i, /google uk english male/i, /alex/i, /aaron/i, /fred/i, /guy/i, /arthur/i, /google us english/i, /microsoft (david|mark|guy)/i, /samantha/i];
-  for (const re of pref) { const v = en.find(x => re.test(x.name)); if (v) return v; }
-  return en.find(v => /en-us/i.test(v.lang)) || en[0] || vs[0];
+  if (wantVoice) { const v = vs.find(x => x.name === wantVoice); if (v) return v; }
+  return englishVoices()[0] || vs.find(v => /^en/i.test(v.lang)) || vs[0];
 }
-if (supported()) { speechSynthesis.onvoiceschanged = () => { voicePick = pickVoice(); }; voicePick = pickVoice(); }
+/** Use a specific voice by name (from Settings); null = pick the most natural automatically. */
+export function setAnnouncerVoice(name) { wantVoice = name || null; voicePick = pickVoice(); }
+if (supported()) {
+  try { wantVoice = getSettings().announcerVoice || null; } catch {}
+  speechSynthesis.addEventListener?.('voiceschanged', () => { voicePick = pickVoice(); });
+  voicePick = pickVoice();
+}
 
 export class Announcer {
   /**
@@ -92,13 +121,18 @@ export class Announcer {
     if (now - q.at > (q.prio >= P.huge ? 4000 : 2500)) { this.queue.shift(); return; } // too late to say it
     if (now - this.lastEnd < (q.prio >= P.high ? 250 : 900)) return;                       // breathe between lines
     this.queue.shift();
-    const u = new SpeechSynthesisUtterance(q.text);
+    const u = new SpeechSynthesisUtterance(humanize(q.text, q.energy));
+    try { const w = getSettings().announcerVoice || null; if (w !== wantVoice) { wantVoice = w; voicePick = pickVoice(); } } catch {}
     if (!voicePick) voicePick = pickVoice();
     if (voicePick) u.voice = voicePick;
     u.lang = voicePick?.lang || 'en-US';
     u.volume = Math.max(0, Math.min(1, this.volume));
-    u.rate = Math.min(1.35, 1.02 + 0.09 * (q.energy - 1));
-    u.pitch = Math.min(1.3, 0.95 + 0.08 * (q.energy - 1));
+    // a little variation every line (people never say two lines the same way); neural voices already sound
+    // excited on their own, so they get less speed-up and pitch-up than the robotic ones
+    const natural = /natural|neural|premium|enhanced/i.test(voicePick?.name || '');
+    const jitter = () => (Math.random() - 0.5) * 0.06;
+    u.rate = Math.min(1.3, (natural ? 1.0 : 1.02) + (natural ? 0.05 : 0.09) * (q.energy - 1) + jitter());
+    u.pitch = Math.min(1.25, (natural ? 1.0 : 0.95) + (natural ? 0.04 : 0.08) * (q.energy - 1) + jitter());
     const done = () => { if (this.current?.u === u) { this.current = null; this.lastEnd = performance.now(); } };
     u.onend = done; u.onerror = done;
     this.current = { u, prio: q.prio };
@@ -196,3 +230,11 @@ export class Announcer {
   }
 }
 export const announcerSupported = supported;
+
+/** Small touches that make text-to-speech sound less robotic: breaths after names, a stretched "OH". */
+function humanize(t, energy) {
+  let s = t.replace(/\s+/g, ' ').trim();
+  if (energy >= 1.8) s = s.replace(/^Oh[,!]?\s/i, 'Ohhh, ').replace(/\bBANG\b/g, 'BANG,');
+  s = s.replace(/ — /g, ', ');
+  return s;
+}

@@ -543,7 +543,7 @@ export class GameSim {
     let base = baseChance(a.data, act.kind, act.effDist, act.moveSpeed, act.coverage) - (act.stepback ? 0.03 : 0);
     if (act.style === 'hook') base -= Math.max(0, act.zone.dist - 2.5) * 0.05;  // hooks lose touch from further out
     if (act.style === 'fade') base -= 0.04; // falling away is harder than a set jumper
-    const chance = finalChance(base, timing, act.effDist, act.coverage);
+    const chance = finalChance(base, timing, act.effDist, act.coverage, a.data);
     const make = this.rng() < chance;
     const from = this._handPos(a);
     const to = aimPoint(act.hoop, from, make, 1 - (timing.mult ?? 1), this.rng);
