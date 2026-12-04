@@ -4,6 +4,7 @@
 // Reads GameSim actor + ball state only, so CPU or networked players animate the same way.
 import * as THREE from 'three';
 import { BONES } from './rig.js';
+import { formQuality } from '../sim.js';
 
 const V = () => new THREE.Vector3();
 const t1 = V(), t2 = V(), t3 = V(), t4 = V(), t5 = V(), t6 = V();
@@ -232,6 +233,15 @@ export class CharacterAnimator {
         T['hand' + s] = [0, 0, 0];
       }
     }
+    // just landed from a jumper: hold the follow-through for a beat (longer and cleaner for good shooters)
+    if (!act && !hasBall && this.time - (this.shotRelT ?? -9) < 0.25 + 0.3 * (this.formQ ?? 0.5)) {
+      const fq = this.formQ ?? 0.5, ugly = 1 - fq;
+      T['upper' + SH] = [-2.35 - 0.45 * fq, 0, -sideSign(SH) * (0.06 + 0.25 * ugly)];
+      T['fore' + SH] = [-0.55 + 0.45 * fq, 0, 0];
+      T['hand' + SH] = [0.35 + 0.85 * fq, 0, 0];
+      T['upper' + OFF] = [-1.4 - 0.85 * fq, 0, sideSign(OFF) * (0.4 + 0.3 * ugly)];
+      T['fore' + OFF] = [-0.45 - 0.5 * ugly, 0, 0];
+    }
     // in the air without an action: arms up (rebound / celebration)
     if (!ground && !act && !hasBall) {
       for (const s of ['L', 'R']) { T['upper' + s] = [-2.6, 0, sideSign(s) * 0.25]; T['fore' + s] = [-0.25, 0, 0]; }
@@ -246,18 +256,30 @@ export class CharacterAnimator {
     if (act) {
       const type = act.type;
       if (type === 'jumpshot' || type === 'freethrow') {
+        // form quality from shooting ratings: 1 = textbook (square, elbow under the ball, high release,
+        // full follow-through held) … 0 = ugly (twisted, elbow flared, low push, short arm, guide hand drops)
+        const fq = this.formQ = formQuality(actor.data, act.kind);
+        const ugly = 1 - fq;
         if (!act.released) {
           ikWant.L = ikWant.R = 1;
-          if (!act.jumped) { hipsY -= 0.08 * H; T.spine[0] += 0.1; }
-          T.head[0] = -0.15;
+          if (!act.jumped) { hipsY -= (0.07 + 0.03 * ugly) * H; T.spine[0] += 0.08 + 0.08 * ugly; }
+          T.chest[1] += sideSign(SH) * 0.28 * ugly;       // poor shooters turn their shoulders sideways
+          T.spine[2] += sideSign(SH) * 0.06 * ugly;        // …and lean
+          T.head[0] = -0.15 - 0.05 * fq;
         } else {
-          // follow-through: shooting arm extended, wrist snapped, guide hand up
-          T['upper' + SH] = [-2.75, 0, -sideSign(SH) * 0.08];
-          T['fore' + SH] = [-0.12, 0, 0];
-          T['hand' + SH] = [1.1, 0, 0];
-          T['upper' + OFF] = [-2.25, 0, sideSign(OFF) * 0.4];
-          T['fore' + OFF] = [-0.45, 0, 0];
+          this.shotRelT = this.time; // remember: the follow-through is held a moment after landing too
+          // follow-through: great shooters fully extend, snap the wrist ("gooseneck") and hold it with the guide
+          // hand up; poor shooters short-arm it, flick less, and the guide hand falls away
+          T['upper' + SH] = [-2.35 - 0.45 * fq, 0, -sideSign(SH) * (0.06 + 0.25 * ugly)];
+          T['fore' + SH] = [-0.55 + 0.45 * fq, 0, 0];
+          T['hand' + SH] = [0.35 + 0.85 * fq, 0, 0];
+          T['upper' + OFF] = [-1.4 - 0.85 * fq, 0, sideSign(OFF) * (0.4 + 0.3 * ugly)];
+          T['fore' + OFF] = [-0.45 - 0.5 * ugly, 0, 0];
+          T.chest[1] += sideSign(SH) * 0.22 * ugly;
+          T.spine[2] += sideSign(SH) * 0.08 * ugly;
           T.head[0] = -0.2;
+          // a bad shooter's legs kick out a bit in the air
+          if (!ground && ugly > 0.35) { T['thigh' + OFF] = [-0.25 * ugly, 0, sideSign(OFF) * 0.25 * ugly]; T['shin' + OFF] = [0.5 * ugly, 0, 0]; }
         }
         footMode = ground ? 'planted' : 'shotAir';
       } else if (type === 'layup' || type === 'dunk') {
@@ -358,9 +380,12 @@ export class CharacterAnimator {
         const w = this.ikW[s];
         if (w < 0.01) continue;
         let target;
+        const shooting = act && !act.released && (act.type === 'jumpshot' || act.type === 'freethrow');
+        const fq = shooting ? (this.formQ ?? 0.5) : 0.5;
         if (act && !act.released && act.type !== 'move') {
           if (s === SH) target = bp.clone().addScaledVector(fwd, -R * 0.8).add(new THREE.Vector3(0, -R * 0.55, 0));
-          else target = bp.clone().addScaledVector(left, sideSign(s) * R * 1.05);
+          // guide hand: on the side of the ball for good shooters; creeping onto the front ("thumbing it") for poor ones
+          else target = bp.clone().addScaledVector(left, sideSign(s) * R * (0.7 + 0.35 * fq)).addScaledVector(fwd, -R * 0.5 * (1 - fq));
         } else {
           // dribble: palm rides the top of the ball, but the hand never dips below mid-thigh
           const minY = actor.pos.y + 0.4 * H;
@@ -371,7 +396,11 @@ export class CharacterAnimator {
         // save FK, solve IK, blend
         const fkU = up.quaternion.clone(), fkF = fo.quaternion.clone();
         up.getWorldPosition(t5);
-        const pole = t5.clone().addScaledVector(fwd, -0.4).addScaledVector(left, sideSign(s) * 0.5).add(new THREE.Vector3(0, -0.3, 0));
+        // elbow direction: a good shooter's shooting elbow sits under the ball, pointing at the rim;
+        // a poor shooter's flares out to the side ("chicken wing")
+        const pole = shooting && s === SH
+          ? t5.clone().addScaledVector(fwd, 0.5 * fq - 0.1).addScaledVector(left, sideSign(s) * (0.15 + 0.85 * (1 - fq))).add(new THREE.Vector3(0, -0.6, 0))
+          : t5.clone().addScaledVector(fwd, -0.4).addScaledVector(left, sideSign(s) * 0.5).add(new THREE.Vector3(0, -0.3, 0));
         twoBone(up, fo, ha, target, pole);
         up.quaternion.copy(fkU.slerp(up.quaternion, w));
         fo.quaternion.copy(fkF.slerp(fo.quaternion, w));

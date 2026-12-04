@@ -15,6 +15,14 @@ const FT_SPOT = (hoop) => ({ x: hoop.x - hoop.side * (COURT.ftFromBaseline - COU
 
 /** Everyone's top speed (no sprint button). */
 export const RUN_SPEED = 4.95;
+/** How pretty a player's jumper looks, 0 (ugly push shot) … 1 (textbook), from their shooting ratings. */
+export function formQuality(p, kind) {
+  const a = p?.attributes || {};
+  const r = kind === 'ft' ? (a.freeThrow ?? 60) * 0.6 + (a.midRange ?? 60) * 0.4
+    : kind === 'three' ? (a.threePoint ?? 60) * 0.6 + (a.midRange ?? 60) * 0.25 + (a.freeThrow ?? 60) * 0.15
+    : (a.midRange ?? 60) * 0.55 + (a.threePoint ?? 60) * 0.25 + (a.freeThrow ?? 60) * 0.2;
+  return Math.max(0, Math.min(1, (r - 45) / 50));
+}
 export const EMPTY_COMMAND = () => ({ moveX: 0, moveZ: 0, sprint: false, jump: false, shoot: false, finish: false, freeThrow: false, defend: false, steal: false, post: false, pass: false, passTo: null, move: null, face: null });
 
 // Post moves (hold R with the ball near the basket, then a move key). post: true = strength/size drive them.
@@ -630,7 +638,10 @@ export class GameSim {
       const fwd = act.type === 'dunk' ? 0.45 : 0.3;
       return { x: a.pos.x + fx * fwd, y: a.pos.y + up, z: a.pos.z + fz * fwd };
     }
-    return { x: a.pos.x + fx * 0.18, y: a.pos.y + H * 1.08 + (a.data.form?.releaseLift || 0), z: a.pos.z + fz * 0.18 };
+    const q = formQuality(a.data, act?.kind);
+    const fwd = 0.27 - 0.11 * q, side = (a.data.hand === 'Left' ? -1 : 1) * 0.07 * q; // over the shooting eye
+    const rx = -Math.cos(a.facing), rz = Math.sin(a.facing);                           // character's right
+    return { x: a.pos.x + fx * fwd + rx * side, y: a.pos.y + H * (0.98 + 0.12 * q) + (a.data.form?.releaseLift || 0), z: a.pos.z + fz * fwd + rz * side };
   }
 
   _heldBallPos(a) {
