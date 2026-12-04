@@ -153,3 +153,42 @@ export class MixamoPlayer {
     this.root.traverse(o => { o.geometry?.dispose?.(); const m = o.material; (Array.isArray(m) ? m : m ? [m] : []).forEach(x => { x.map?.dispose?.(); x.dispose?.(); }); });
   }
 }
+
+// ---------------- Mixamo bodies driven by the game's own animations (see character/retarget.js) ----------------
+// mode: 'off' | 'me' (only your player — to test) | 'all' (every player)
+const MODE_KEY = 'grade2k.mixamo.body';
+export const mixamoBodyMode = () => localStorage.getItem(MODE_KEY) || 'off';
+export const setMixamoBodyMode = (m) => localStorage.setItem(MODE_KEY, m);
+export const keepOwnHeads = () => localStorage.getItem(MODE_KEY + '.head') !== '0';
+export const setKeepOwnHeads = (v) => localStorage.setItem(MODE_KEY + '.head', v ? '1' : '0');
+let template = null, templateKey = null, cloneFn = null;
+/** Load the uploaded Mixamo character (or a model from a URL, for testing) once; later calls reuse it. */
+export async function prepareMixamoBody({ url = null, force = false } = {}) {
+  if (!url && mixamoBodyMode() === 'off' && !force) return null;
+  const key = url || 'slot';
+  if (template && templateKey === key) return template;
+  cloneFn ||= (await import('three/addons/utils/SkeletonUtils.js')).clone;
+  const { isMixamoRig } = await import('./character/retarget.js');
+  let model = null;
+  if (url) {
+    const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
+    const gltf = await new GLTFLoader().loadAsync(url);
+    model = gltf.scene;
+  } else {
+    const files = await getAllSlots().catch(() => ({}));
+    if (!files.character) return template; // nothing uploaded: keep whatever is already loaded (or none)
+    model = (await getLoader()).parse(files.character.buf, '');
+  }
+  if (!isMixamoRig(model)) throw new Error("That character doesn't have a Mixamo skeleton (download it from mixamo.com as FBX Binary, T-pose)");
+  template = model; templateKey = key;
+  return template;
+}
+/** Give a game character a Mixamo body (if Mixamo bodies are on for this player and a character is loaded). */
+export async function attachMixamoBody(char, player, { mine = false, shadows = true } = {}) {
+  const mode = mixamoBodyMode();
+  if (!template || mode === 'off' || (mode === 'me' && !mine)) return null;
+  const { MixamoBody } = await import('./character/retarget.js');
+  const ap = player.appearance || {};
+  char.mixamoBody = new MixamoBody(char, template, cloneFn, { keepHead: keepOwnHeads(), shadows, colors: { skin: ap.skin, jersey: ap.jersey, shorts: ap.jersey, shoes: ap.shoes } });
+  return char.mixamoBody;
+}

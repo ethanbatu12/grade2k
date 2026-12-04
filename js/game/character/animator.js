@@ -381,5 +381,7 @@ export class CharacterAnimator {
       }
     }
     root.updateMatrixWorld(true);
+    // a Mixamo body (if this player has one) copies the finished pose
+    this.c.mixamoBody?.sync();
   }
 }

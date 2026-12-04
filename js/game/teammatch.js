@@ -1,3 +1,4 @@
+import { calcOverall } from '../data/attributes.js';
 // Rules for team games (local vs CPU and online): half-court 1v1 / 2v2 / 3v3 and full-court 5v5.
 // Pure game logic on top of GameSim: reads sim events, places players for checks / inbounds / free throws,
 // keeps the score, clocks and fouls, and tells the HUD what to say. The host runs this; clients only draw it.
@@ -29,7 +30,9 @@ class Rules {
     if (prefer) { const p = ts.find(a => a.id === prefer); if (p) return p; }
     const hum = ts.filter(a => this.humans.has(a.id));
     const pool = hum.length ? hum : ts;
-    return pool.reduce((b, a) => ((a.data.attributes.ballHandle ?? 50) > (b.data.attributes.ballHandle ?? 50) ? a : b), pool[0]);
+    // the team's best player brings it up (overall counts as much as handles), not just the best dribbler
+    const score = (a) => (a.data.attributes.ballHandle ?? 50) * 0.5 + (a.data.overall || calcOverall(a.data.attributes, a.data.position)) * 0.7;
+    return pool.reduce((b, a) => (score(a) > score(b) ? a : b), pool[0]);
   }
   /** Defender i guards offensive player i (by roster order on each team). */
   matchup(off) {

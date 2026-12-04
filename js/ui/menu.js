@@ -17,7 +17,7 @@ const ITEMS = [
   { label: 'Create a Player',       nav: '#/create' },
   { label: 'Stats & Leaderboards',  nav: '#/stats' },
   { label: 'Global Leaderboards',   nav: '#/global', online: true },
-  { label: 'Mixamo Animations',     nav: '#/mixamo' },
+  { label: 'Mixamo Characters',     nav: '#/mixamo' },
   { label: 'Settings',              nav: '#/settings' },
 ];
 

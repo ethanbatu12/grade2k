@@ -8,7 +8,7 @@ import { KeyboardMouseInput } from './input.js';
 import { buildArena, animateNets } from './court.js';
 import { buildCharacter } from './character/rig.js';
 import { CharacterAnimator } from './character/animator.js';
-import { isMixamoEnabled, loadMixamoCharacter } from './mixamo.js';
+import { prepareMixamoBody, attachMixamoBody } from './mixamo.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { ballTexture } from './textures.js';
 import { Hud } from './hud.js';
@@ -102,12 +102,9 @@ export async function startGame(app, playerId) {
   const character = buildCharacter(player, { shadows: settings.shadows, detail: settings.quality === 'high' ? 'high' : 'low' });
   let animator = new CharacterAnimator(character, player);
   let model = { root: character.root, H: character.dims.H };
-  if (isMixamoEnabled()) {
-    try {
-      const mx = await loadMixamoCharacter(character.dims.H, { shadows: settings.shadows });
-      if (mx) { animator = mx; model = { root: mx.root, H: character.dims.H }; }
-    } catch (e) { console.warn(e); toast('Could not load your Mixamo character — using the built-in one'); }
-  }
+  // Mixamo body (Settings → Mixamo): the game's own animations drive a realistic Mixamo character
+  try { if (await prepareMixamoBody()) await attachMixamoBody(character, player, { mine: true, shadows: settings.shadows }); }
+  catch (e) { console.warn(e); toast(`Mixamo body not used: ${e.message}`); }
   const mkBlob = (H) => { const m = new THREE.Mesh(new THREE.CircleGeometry(H * 0.2, 24), new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.3, depthWrite: false })); m.rotation.x = -Math.PI / 2; return m; };
   const blob = mkBlob(model.H);
   scene.add(model.root, blob);
@@ -115,6 +112,7 @@ export async function startGame(app, playerId) {
   if (opp) {
     const oc = buildCharacter(opp, { shadows: settings.shadows, detail: settings.quality === 'high' ? 'high' : 'low' });
     oppView = { char: oc, anim: new CharacterAnimator(oc, opp), blob: mkBlob(oc.dims.H) };
+    await attachMixamoBody(oc, opp, { mine: false, shadows: settings.shadows }).catch(() => {});
     scene.add(oc.root, oppView.blob);
   }
   const ballMesh = new THREE.Mesh(

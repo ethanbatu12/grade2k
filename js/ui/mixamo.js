@@ -1,132 +1,155 @@
-// Mixamo page: step-by-step guide, upload slots for each animation, a 3D preview, and the on/off switch.
+// Mixamo page: upload one Mixamo character; the game's OWN animations (every dribble move, shot, pass,
+// layup and dunk) drive it. Preview runs your player through every move. Then switch it on for your player
+// only (to test) or for everyone.
 import * as THREE from 'three';
 import { topbar, bindNav, esc, $, $$, toast, confirmModal } from './common.js';
-import { SLOTS, saveSlot, removeSlot, getAllSlots, loadMixamoCharacter, isMixamoEnabled, setMixamoEnabled } from '../game/mixamo.js';
+import { saveSlot, removeSlot, getAllSlots, mixamoBodyMode, setMixamoBodyMode, keepOwnHeads, setKeepOwnHeads, prepareMixamoBody, attachMixamoBody } from '../game/mixamo.js';
+import { getPlayer, getMyPlayerId, getPlayers } from '../store.js';
+const getMyPlayer = () => { const id = getMyPlayerId(); return id ? getPlayer(id) : null; };
 
 const mb = (b) => `${(b / 1048576).toFixed(1)} MB`;
+const MOVES = [
+  ['Dribble', null], ['Crossover', 'cross'], ['Hesitation', 'hesi'], ['Step-back', 'stepback'], ['Spin', 'spin'],
+  ['Behind the back', 'btb'], ['Between the legs', 'btl'], ['Euro step', 'euro'], ['Jump shot', 'shot'], ['Pass', 'pass'], ['Layup / dunk', 'finish'],
+];
 
 export async function renderMixamo(app) {
-  let files = {};
   let preview = null;
-
   const draw = async () => {
-    files = await getAllSlots().catch(() => ({}));
-    const ready = files.character && files.idle && files.run;
+    const files = await getAllSlots().catch(() => ({}));
+    const mode = mixamoBodyMode();
     app.innerHTML = `
     <div class="screen">
-      ${topbar('Mixamo Animations')}
+      ${topbar('Mixamo Characters')}
       <div class="two-col">
         <section class="panel">
-          <h2>How to get Mixamo animations</h2>
-          <p class="muted" style="font-size:13px;margin-top:-6px">Mixamo is Adobe's free library of motion-captured animations. You need your own free Adobe account, so you download the files and this page plugs them into the game. It takes about 10 minutes.</p>
+          <h2>Realistic Mixamo bodies — your moves</h2>
+          <p class="muted" style="font-size:13px;margin-top:-6px">Upload one Mixamo character and every player gets a realistic body. <b>All the animation is still Grade 2K's own</b>: every crossover, hesi, step-back, spin, behind-the-back, between-the-legs, euro, shot, pass, layup and dunk — with the ball in the hands exactly like before. Each player keeps their height, wingspan, skin tone, team colors and (optionally) their own face and hair.</p>
           <ol class="steps">
-            <li>Go to <a href="https://www.mixamo.com" target="_blank" rel="noopener">mixamo.com</a> and sign in (or create a free Adobe account).</li>
-            <li><b>Pick a character:</b> open the <b>Characters</b> tab and click one. Click <b>Download</b> → Format <b>FBX Binary (.fbx)</b>, Pose <b>T-pose</b> → Download. Put it in the <i>Character</i> slot.</li>
-            <li><b>Download animations</b> with that character still selected: open the <b>Animations</b> tab, search each name in the list on the right, click the best one, then <b>Download</b> with:
-              <ul style="margin:6px 0">
-                <li>Format: <b>FBX Binary (.fbx)</b></li>
-                <li>Skin: <b>Without Skin</b> (smaller files)</li>
-                <li>Frames per second: <b>30</b></li>
-                <li>For <b>Walk</b> and <b>Run</b>: tick <b>In Place</b> before downloading.</li>
-              </ul>
-            </li>
-            <li>Drop each file into its slot on the right. <b>Character, Idle and Run are required</b>; the rest are optional and fall back to the closest one you have.</li>
-            <li>Turn on <b>Use in games</b>. Your player will now use the Mixamo character and its motion-captured moves.</li>
+            <li>Go to <a href="https://www.mixamo.com" target="_blank" rel="noopener">mixamo.com</a> and sign in with a free Adobe account.</li>
+            <li>Open the <b>Characters</b> tab and pick a character (athletic ones in plain clothes work best — they get recolored to each player's team colors).</li>
+            <li>Click <b>Download</b> → Format <b>FBX Binary (.fbx)</b> · Pose <b>T-pose</b> → <b>Download</b>. (No animations needed.)</li>
+            <li>Upload the file on the right, then watch the preview run through every move.</li>
+            <li>Turn it on for <b>your player only</b> first and play a game. When it looks right, switch to <b>everyone</b>.</li>
           </ol>
-          <p class="muted" style="font-size:12px">Files stay in this browser (they're too big for the cloud save) — upload them again on another computer. The built-in Grade 2K characters (with your classmates' looks, jerseys and hands that grab the ball) come back whenever you turn this off.</p>
+          <p class="muted" style="font-size:12px">The file stays in this browser (it's too big for the cloud save) — upload it again on another computer. Turn it off any time to go back to the built-in Grade 2K characters.</p>
         </section>
-
         <div class="sections">
           <section class="panel">
-            <h2 style="display:flex;justify-content:space-between;align-items:center;gap:10px">Your files
-              <label style="font-family:var(--body);font-size:14px;text-transform:none;letter-spacing:0;display:flex;gap:8px;align-items:center;font-weight:600">
-                <input type="checkbox" id="enabled" ${isMixamoEnabled() ? 'checked' : ''} ${ready ? '' : 'disabled'}> Use in games
-              </label>
-            </h2>
-            ${ready ? '' : '<p class="muted" style="font-size:13px;margin-top:-6px">Add Character, Idle and Run to switch it on.</p>'}
-            <div id="slots" style="display:flex;flex-direction:column;gap:6px">
-              ${SLOTS.map(s => {
-                const f = files[s.id];
-                return `<div class="kb-row" style="gap:10px">
-                  <div style="min-width:0"><b>${esc(s.label)}</b>${s.required ? ' <span class="pill" style="background:#7c2d12;color:#fed7aa">required</span>' : ''}
-                    <div class="muted" style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${f ? `✓ ${esc(f.name)} · ${mb(f.size)}` : `Search Mixamo for: ${esc(s.search)}`}</div></div>
-                  <div style="display:flex;gap:6px;flex:none">
-                    ${f && s.id !== 'character' ? `<button class="btn small" data-play="${s.id}">Preview</button>` : ''}
-                    <label class="btn small" style="margin:0">${f ? 'Replace' : 'Upload'}<input type="file" accept=".fbx" data-slot="${s.id}" hidden></label>
-                    ${f ? `<button class="btn small danger" data-del="${s.id}">✕</button>` : ''}
-                  </div>
-                </div>`;
-              }).join('')}
+            <h2>Your character</h2>
+            <div class="kb-row" style="gap:10px">
+              <div style="min-width:0"><b>Mixamo character (.fbx, T-pose)</b>
+                <div class="muted" style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${files.character ? `✓ ${esc(files.character.name)} · ${mb(files.character.size)}` : 'Not uploaded yet'}</div></div>
+              <div style="display:flex;gap:6px;flex:none">
+                <label class="btn small ${files.character ? '' : 'primary'}" style="margin:0">${files.character ? 'Replace' : 'Upload'}<input type="file" accept=".fbx" id="file" hidden></label>
+                ${files.character ? '<button class="btn small danger" id="del">✕</button>' : ''}
+              </div>
             </div>
+            <div class="field" style="margin-top:12px"><label>Use it for</label>
+              <div class="seg" id="mode">${[['off', 'Off'], ['me', 'My player only (test)'], ['all', 'Everyone']].map(([k, l]) => `<button data-m="${k}" class="${mode === k ? 'on' : ''}" ${!files.character && k !== 'off' ? 'disabled' : ''}>${l}</button>`).join('')}</div></div>
+            <label style="display:flex;gap:8px;align-items:center;font-size:14px"><input type="checkbox" id="heads" ${keepOwnHeads() ? 'checked' : ''}> Keep each player's own face &amp; hair</label>
           </section>
           <section class="panel">
-            <h2>Preview</h2>
-            <div id="pv" style="height:320px;border-radius:12px;overflow:hidden;background:#0b1220;display:grid;place-items:center" class="muted">${files.character ? 'Loading…' : 'Upload a character to preview it here.'}</div>
+            <h2>Preview — every move</h2>
+            <div id="pv" style="height:340px;border-radius:12px;overflow:hidden;background:#0b1220;display:grid;place-items:center;position:relative" class="muted">${files.character ? 'Loading…' : 'Upload a character to preview it here.'}</div>
+            <div class="chips" id="moves" style="margin-top:8px">${MOVES.map(([l], i) => `<button class="chip" data-mv="${i}">${l}</button>`).join('')}</div>
           </section>
         </div>
       </div>
     </div>`;
     bindNav(app);
-    $('#enabled', app)?.addEventListener('change', (e) => { setMixamoEnabled(e.target.checked); toast(e.target.checked ? 'Mixamo character on for games' : 'Back to the built-in characters'); });
-    $$('[data-slot]', app).forEach(inp => inp.addEventListener('change', async () => {
-      const file = inp.files?.[0]; if (!file) return;
-      if (!/\.fbx$/i.test(file.name)) { toast('Please choose a .fbx file from Mixamo'); return; }
-      try { await saveSlot(inp.dataset.slot, file); toast(`${SLOTS.find(s => s.id === inp.dataset.slot).label} saved`); }
-      catch (e) { toast('Could not save that file (browser storage full?)'); }
+    $('#file', app).addEventListener('change', async (e) => {
+      const file = e.target.files?.[0]; if (!file) return;
+      if (!/\.fbx$/i.test(file.name)) { toast('Please choose the .fbx file from Mixamo'); return; }
+      try { await saveSlot('character', file); await prepareMixamoBody({ force: true }); toast('Character saved'); }
+      catch (err) { toast(err.message || 'Could not read that file'); await removeSlot('character'); }
       await draw();
-    }));
-    $$('[data-del]', app).forEach(b => b.addEventListener('click', async () => {
-      if (!(await confirmModal('Remove this file?', 'You can upload it again any time.', 'Remove'))) return;
-      await removeSlot(b.dataset.del);
-      if (b.dataset.del === 'character' || b.dataset.del === 'idle' || b.dataset.del === 'run') setMixamoEnabled(false);
-      await draw();
-    }));
-    $$('[data-play]', app).forEach(b => b.addEventListener('click', () => preview?.play(b.dataset.play)));
+    });
+    $('#del', app)?.addEventListener('click', async () => {
+      if (!(await confirmModal('Remove your Mixamo character?', 'Everyone goes back to the built-in characters. You can upload it again any time.', 'Remove'))) return;
+      await removeSlot('character'); setMixamoBodyMode('off'); location.reload();
+    });
+    $('#mode', app).onclick = (e) => { const b = e.target.closest('[data-m]'); if (!b || b.disabled) return; setMixamoBodyMode(b.dataset.m); toast(b.dataset.m === 'off' ? 'Built-in characters' : b.dataset.m === 'me' ? 'Mixamo body on your player — go test it in a game' : 'Mixamo bodies on every player'); draw(); };
+    $('#heads', app).onchange = (e) => { setKeepOwnHeads(e.target.checked); draw(); };
     preview?.dispose(); preview = null;
     if (files.character) {
-      try { preview = await mountPreview($('#pv', app), files); }
-      catch (e) { console.error(e); $('#pv', app).textContent = 'Could not read that character file. Re-download it as FBX Binary with skin.'; }
+      try { preview = await mountPreview($('#pv', app)); }
+      catch (e) { console.error(e); $('#pv', app).textContent = e.message || 'Could not read that character file. Re-download it from Mixamo as FBX Binary, T-pose.'; }
+      $('#moves', app).onclick = (e) => { const b = e.target.closest('[data-mv]'); if (b) preview?.play(+b.dataset.mv); };
     }
   };
   await draw();
   return () => preview?.dispose();
 }
 
-async function mountPreview(el, files) {
-  const player = await loadMixamoCharacter(1.85, { shadows: false, files });
-  el.innerHTML = '';
+/** Your MyPLAYER (or the first player) on a Mixamo body, running the game's real moves in a little sim. */
+export async function mountPreview(el) {
+  await prepareMixamoBody({ force: true });
+  const { GameSim, EMPTY_COMMAND } = await import('../game/sim.js');
+  const { buildCharacter } = await import('../game/character/rig.js');
+  const { CharacterAnimator } = await import('../game/character/animator.js');
+  const { loadOfficialPlayers } = await import('../cloud/official.js');
+  const p0 = getMyPlayer() || getPlayers()[0] || (await loadOfficialPlayers())[0];
+  if (!p0) throw new Error('Make or pick a player first to preview');
+  const pl = structuredClone(p0);
+  const mate = { ...structuredClone(pl), id: 'mate' };
+  const sim = new GameSim({ players: [{ ...pl, id: 's0', team: 0 }, { ...mate, id: 's1', team: 0 }], halfCourt: true });
+  const a = sim.actors[0], m8 = sim.actors[1], hoop = sim.targetHoop(a);
+  el.innerHTML = '<div id="pvl" style="position:absolute;top:8px;left:10px;color:#fff;font-weight:800;z-index:1"></div>';
   const renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.toneMapping = THREE.ACESFilmicToneMapping;
   el.appendChild(renderer.domElement);
-  const scene = new THREE.Scene();
-  scene.background = new THREE.Color('#0b1220');
-  scene.add(new THREE.HemisphereLight('#cfe0ff', '#3a2414', 1.4));
-  const key = new THREE.DirectionalLight('#fff', 2.2); key.position.set(2, 4, 3); scene.add(key);
-  const floor = new THREE.Mesh(new THREE.CircleGeometry(1.6, 40), new THREE.MeshStandardMaterial({ color: '#c98d55', roughness: 0.6 }));
+  const scene = new THREE.Scene(); scene.background = new THREE.Color('#0b1220');
+  scene.add(new THREE.HemisphereLight('#cfe0ff', '#3a2414', 1.5));
+  const key = new THREE.DirectionalLight('#fff', 2.2); key.position.set(2, 5, 3); scene.add(key);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.MeshStandardMaterial({ color: '#c98d55', roughness: 0.6 }));
   floor.rotation.x = -Math.PI / 2; scene.add(floor);
-  scene.add(player.root);
-  const cam = new THREE.PerspectiveCamera(35, 1, 0.1, 50);
+  const ch = buildCharacter(pl, { shadows: false, detail: 'high' }); scene.add(ch.root);
+  const anim = new CharacterAnimator(ch, pl);
+  const prevMode = mixamoBodyMode(); setMixamoBodyMode('me');
+  const body = await attachMixamoBody(ch, pl, { mine: true, shadows: false });
+  setMixamoBodyMode(prevMode);
+  if (!body) throw new Error('Could not build the Mixamo body');
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(0.12, 24, 16), new THREE.MeshStandardMaterial({ color: '#e06a1b', roughness: 0.7 })); scene.add(ball);
+  const cam = new THREE.PerspectiveCamera(38, 1, 0.05, 80);
   const size = () => { const w = el.clientWidth, h = el.clientHeight; renderer.setSize(w, h); cam.aspect = w / h; cam.updateProjectionMatrix(); };
   size();
-  const fake = { pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, z: 0 }, facing: 0, onGround: true, hasBall: true, action: null, defending: false };
-  let forced = null, t0 = performance.now(), last = t0, raf, alive = true;
+  let idx = 0, t = 0, fired = false, raf, alive = true, last = performance.now(), auto = true;
+  const reset = () => {
+    a.action = null; a.vel = { x: 0, y: 0, z: 0 }; a.onGround = true; a.held = false; a.moveCd = 0; a.chainUntil = 0; a.energy = 1; a.stumble = 0;
+    const far = MOVES[idx][1] === 'finish' ? 4.2 : MOVES[idx][1] === 'euro' ? 5 : 6.5;
+    a.pos = { x: hoop.x - far, y: 0, z: 0 }; a.facing = Math.PI / 2; m8.pos = { x: hoop.x - 6, y: 0, z: 4.5 };
+    sim._giveBall(a); t = 0; fired = false;
+    $('#pvl', el).textContent = MOVES[idx][0];
+  };
+  reset();
   const loop = (now) => {
     if (!alive) return;
     raf = requestAnimationFrame(loop);
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
-    const t = (now - t0) / 1000;
-    cam.position.set(Math.sin(t * 0.3) * 4.2, 1.6, Math.cos(t * 0.3) * 4.2); cam.lookAt(0, 0.95, 0);
-    if (forced) {
-      if (player.state !== forced) { const a = player.actions[forced]; Object.values(player.actions).forEach(x => x !== a && x.fadeOut(0.15)); a.reset().fadeIn(0.15).play(); player.state = forced; }
-      player.mixer.update(dt);
-      player.root.position.set(0, 0, 0);
-    } else player.update(fake, null, dt);
+    const steps = Math.max(1, Math.round(dt * 60));
+    for (let s = 0; s < steps; s++) {
+      t += 1 / 60;
+      const mv = MOVES[idx][1], c = { ...EMPTY_COMMAND() };
+      if (t > 0.7 && !fired) {
+        fired = true;
+        if (mv === 'shot') c.shoot = true; else if (mv === 'pass') c.pass = true; else if (mv === 'finish') c.finish = true; else if (mv) c.move = mv;
+      }
+      if (mv === 'shot' && t > 0.7 && t < 1.05) c.shoot = true;
+      if (mv === 'finish' || mv === 'euro') c.moveX = 1; else if (t < 0.7) c.moveX = 0.25;
+      sim.step(1 / 60, [c, EMPTY_COMMAND()]); sim.drainEvents();
+      anim.update(a, sim.ball, 1 / 60);
+      if (t > 2.6) { if (auto) idx = (idx + 1) % MOVES.length; reset(); }
+    }
+    ball.position.set(sim.ball.pos.x, sim.ball.pos.y, sim.ball.pos.z);
+    const f = Math.sin(now / 4000) * 0.9;
+    cam.position.set(a.pos.x + Math.sin(f) * 4.4 - 1.2, 1.5 + a.pos.y * 0.6, a.pos.z + Math.cos(f) * 4.4);
+    cam.lookAt(a.pos.x, 1.1 + a.pos.y * 0.6, a.pos.z);
     renderer.render(scene, cam);
   };
   raf = requestAnimationFrame(loop);
   return {
-    play(slot) { forced = slot; player.state = null; },
-    dispose() { alive = false; cancelAnimationFrame(raf); player.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); },
+    play(i) { idx = i; auto = false; reset(); },
+    dispose() { alive = false; cancelAnimationFrame(raf); body.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); },
   };
 }

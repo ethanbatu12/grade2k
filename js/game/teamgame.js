@@ -21,6 +21,7 @@ import { levelFromXp, DUNK_PACKAGES, DRIBBLE_MOVES } from '../data/levels.js';
 import { toast, keyLabel, esc } from '../ui/common.js';
 import { Announcer } from './announcer.js';
 import { HighlightRecorder } from './highlights.js';
+import { prepareMixamoBody, attachMixamoBody } from './mixamo.js';
 
 const CAM_DIST = { close: 3.8, default: 5.4, far: 7.6 };
 export const TEAM_COLORS = [{ jersey: '#1d4ed8', jerseyAccent: '#ffffff' }, { jersey: '#dc2626', jerseyAccent: '#111827' }];
@@ -80,6 +81,10 @@ export async function startTeamGame(app, opts) {
     scene.add(ch.root, v.blob);
     return v;
   });
+  // Mixamo bodies (Settings → Mixamo): the game's own animations drive realistic Mixamo characters
+  try {
+    if (await prepareMixamoBody()) for (let i = 0; i < views.length; i++) await attachMixamoBody(views[i].char, players[i], { mine: i === mySlot && !isReplay, shadows: settings.shadows && players.length <= 4 });
+  } catch (e) { console.warn('mixamo', e); }
   // name tags over teammates / opponents
   const tags = document.createElement('div'); tags.className = 'name-tags'; root.appendChild(tags);
   // pass numbers: my teammates are 1, 2, 3, 4 (roster order) — press that number to pass to them
@@ -568,7 +573,7 @@ export async function startTeamGame(app, opts) {
 
   const onResize = () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); };
   window.addEventListener('resize', onResize);
-  window.__grade2k = { get sim() { return sim; }, get match() { return match; }, get me() { return me(); }, input, advance: (secs, step = 1 / 60) => { for (let t = 0; t < secs; t += step) tick(step); }, roster, role };
+  window.__grade2k = { get sim() { return sim; }, get match() { return match; }, get me() { return me(); }, input, views, advance: (secs, step = 1 / 60) => { for (let t = 0; t < secs; t += step) tick(step); }, roster, role };
 
   let exited = false;
   function exit(to) { if (exited) return; exited = true; opts.onExit ? opts.onExit(to) : (location.hash = to || '#/'); }

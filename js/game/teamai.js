@@ -5,6 +5,8 @@
 import { CpuBrain } from './ai.js';
 import { EMPTY_COMMAND } from './sim.js';
 import { COURT } from './constants.js';
+import { calcOverall } from '../data/attributes.js';
+const ovr = (a) => a.data.overall || (a.data._ovr ??= calcOverall(a.data.attributes, a.data.position));
 
 const len = (x, z) => Math.hypot(x, z);
 
@@ -70,6 +72,8 @@ export class TeamBrain extends CpuBrain {
     if (match && match.mustClear && match.mustClear(me.team)) return null;
     const hoop = this.sim.targetHoop(me);
     const myOpen = this.openness(me), myDist = len(hoop.x - me.pos.x, hoop.z - me.pos.z);
+    // stars get the ball: how much better is the best teammate than me? (CPU role players defer to stars)
+    const topMate = Math.max(...mates.map(ovr)), gap = topMate - ovr(me);
     let best = null, bestV = -Infinity;
     const opps = this.opps();
     for (const m of mates) {
@@ -79,15 +83,19 @@ export class TeamBrain extends CpuBrain {
       const blocked = opps.some(o => { const t = ((o.pos.x - me.pos.x) * ox + (o.pos.z - me.pos.z) * oz) / (dd * dd); return t > 0.08 && t < 0.95 && len(me.pos.x + ox * t - o.pos.x, me.pos.z + oz * t - o.pos.z) < 1.0; });
       if (blocked) continue;
       const shooter = Math.max(m.data.attributes.threePoint, m.data.attributes.midRange) / 100;
-      const val = open * 0.7 - dist * 0.06 + shooter * 0.8;
+      // better players are worth finding even when they're not wide open
+      const val = open * 0.7 - dist * 0.06 + shooter * 0.8 + Math.max(-1, (ovr(m) - ovr(me)) * 0.05);
       if (val > bestV) { bestV = val; best = m; }
     }
     if (!best) return null;
     const pa = (me.data.attributes.passAccuracy ?? 60) / 100;
     const clock = match ? match.shotClock : 24;
     const bestOpen = this.openness(best);
-    let p = 0.08;
-    if (bestOpen > 2.2 && myOpen < 1.6) p = 0.55;               // I'm covered and he's open
+    const bestGap = ovr(best) - ovr(me);
+    let p = 0.22;                                              // keep the ball moving
+    if (bestGap >= 6 && bestOpen > 1.2) p = 0.55 + Math.min(0.3, bestGap * 0.015); // get it to the star
+    else if (gap < 0 || ovr(me) >= topMate) p = 0.13 + (bestOpen > myOpen + 0.8 ? 0.22 : 0) + (bestGap > -10 ? 0.06 : 0); // the star still moves it (more to another star / an open man)
+    if (bestOpen > 2.2 && myOpen < 1.6) p = Math.max(p, 0.55); // I'm covered and he's open
     if (myDist > 15 && len(hoop.x - best.pos.x, hoop.z - best.pos.z) < myDist - 4 && bestOpen > 2.5) p = 0.6; // hit the man ahead
     if (clock < 5 && bestOpen > myOpen + 0.8) p = 0.7;
     return rng() < p * (0.5 + pa) * (0.6 + d.iq * 0.5) ? best : null;
