@@ -54,7 +54,7 @@ export function newSeason(n, player, officials, s) {
     ids.splice(1, 0, ids.pop()); // rotate everyone but the first
   }
   return { n, seed: s, teams, week: 0, phase: 'regular', weeks: weeks.map(g => ({ games: g.map(x => ({ ...x, score: null })) })), playoffs: null,
-    stats: emptyLine(), games: [], champion: null, done: false };
+    stats: emptyLine(), games: [], champion: null, done: false, playerStats: {} };
 }
 
 export const emptyLine = () => ({ g: 0, pts: 0, reb: 0, ast: 0, stl: 0, blk: 0, tov: 0, fgm: 0, fga: 0, tpm: 0, tpa: 0, ftm: 0, fta: 0, dunks: 0, ankles: 0, gameWinners: 0 });
@@ -81,6 +81,36 @@ function strength(season, team, officialsById, diff) {
   const stars = team.stars.map(id => ovr(officialsById[id] || { overall: base }));
   return (stars.reduce((s, x) => s + x, 0) + base * Math.max(0, 3 - stars.length)) / Math.max(3, stars.length);
 }
+/** Add one game line to a player's season stats. */
+export function addPlayerLine(season, playerId, line) {
+  season.playerStats ||= {};
+  const t = season.playerStats[playerId] ||= emptyLine();
+  addLine(t, { ...line, g: 1 });
+}
+/**
+ * A simulated game's box score for the official players on both teams: their share of the team's points
+ * comes from their ratings (scorers score, bigs rebound, playmakers pass, defenders get stops).
+ */
+function simStarLines(season, g, officialsById, r, fmt) {
+  const big = fmt === '5v5' ? 1.6 : 1;
+  for (const [teamId, pts] of [[g.home, g.score[0]], [g.away, g.score[1]]]) {
+    const team = teamById(season, teamId); if (!team || team.mine) continue;
+    const stars = team.stars.map(id => officialsById[id]).filter(Boolean);
+    const scoreW = (p) => { const a = p.attributes; return Math.max(1, (a.threePoint + a.midRange + a.closeShot + a.drivingLayup) / 4 - 40); };
+    const total = stars.reduce((s, p) => s + scoreW(p), 0) + (fmt === '5v5' ? 90 : 30); // CPU teammates take the rest
+    for (const p of stars) {
+      const a = p.attributes;
+      const share = scoreW(p) / total * (0.8 + r() * 0.4);
+      let pts1 = Math.round(pts * share);
+      const tpm = Math.min(Math.floor(pts1 / 3), Math.round(pts1 * (a.threePoint / 99) * 0.12 * (0.5 + r())));
+      const fgm = Math.max(0, Math.round((pts1 - tpm * 3) / 2) + tpm);
+      pts1 = (fgm - tpm) * 2 + tpm * 3;
+      const fga = fgm + Math.round(fgm * (0.6 + r() * 0.6) * (110 - (a.midRange + a.closeShot) / 2) / 50);
+      const n = (k, w) => Math.max(0, Math.round(((a[k] ?? 60) - 45) / 55 * w * big * (0.5 + r())));
+      addPlayerLine(season, p.id, { pts: pts1, fgm, fga, tpm, tpa: tpm + Math.round(tpm * (0.4 + r())), reb: n('defRebound', 4) + n('offRebound', 2), ast: n('passAccuracy', 3), stl: n('steal', 1.4), blk: n('block', 1.2), tov: Math.round(r() * 2) });
+    }
+  }
+}
 function simScore(a, b, r, fmt) {
   const top = fmt === '5v5' ? 44 : 15;
   const pa = 1 / (1 + Math.exp(-(a - b) / 6));
@@ -104,7 +134,7 @@ export function recordMyGame(career, game, result, officialsById) {
     const wk = season.weeks[season.week];
     for (const g of wk.games) {
       if (mine(g)) g.score = score;
-      else g.score = simScore(strength(season, teamById(season, g.home), officialsById, career.diff), strength(season, teamById(season, g.away), officialsById, career.diff), r, career.format);
+      else { g.score = simScore(strength(season, teamById(season, g.home), officialsById, career.diff), strength(season, teamById(season, g.away), officialsById, career.diff), r, career.format); simStarLines(season, g, officialsById, r, career.format); }
     }
     season.week++;
     if (season.week >= season.weeks.length) startPlayoffs(season);
@@ -113,7 +143,7 @@ export function recordMyGame(career, game, result, officialsById) {
     for (const g of round.games) {
       if (g.score) continue;
       if (mine(g)) g.score = score;
-      else g.score = simScore(strength(season, teamById(season, g.home), officialsById, career.diff), strength(season, teamById(season, g.away), officialsById, career.diff), r, career.format);
+      else { g.score = simScore(strength(season, teamById(season, g.home), officialsById, career.diff), strength(season, teamById(season, g.away), officialsById, career.diff), r, career.format); simStarLines(season, g, officialsById, r, career.format); }
     }
     advancePlayoffs(season);
   }
@@ -156,7 +186,7 @@ export function simRest(career, officialsById) {
   let guard = 10;
   while (!season.done && guard--) {
     const po = season.playoffs; if (!po) break;
-    for (const g of po.rounds[po.round].games) if (!g.score) g.score = simScore(strength(season, teamById(season, g.home), officialsById, career.diff), strength(season, teamById(season, g.away), officialsById, career.diff), r, career.format);
+    for (const g of po.rounds[po.round].games) if (!g.score) { g.score = simScore(strength(season, teamById(season, g.home), officialsById, career.diff), strength(season, teamById(season, g.away), officialsById, career.diff), r, career.format); simStarLines(season, g, officialsById, r, career.format); }
     advancePlayoffs(season);
   }
 }
@@ -233,4 +263,9 @@ export const REWARDS = () => [
 
 export const addLine = (t, l) => { for (const k of Object.keys(emptyLine())) t[k] = (t[k] || 0) + (l[k] || 0); return t; };
 export const avg = (t, k) => (t.g ? (t[k] / t.g).toFixed(1) : '0.0');
+/** League leaders: every official player (you included) with their season stats. */
+export function leaders(season, officialsById, career) {
+  return season.teams.flatMap(t => t.stars.map(id => ({ id, team: t, p: officialsById[id], line: (season.playerStats || {})[id] || (t.mine && id === career.playerId ? season.stats : null) || emptyLine(), mine: t.mine && id === career.playerId })))
+    .filter(x => x.p);
+}
 export const pct = (m, a) => (a ? (m / a * 100).toFixed(1) + '%' : '—');

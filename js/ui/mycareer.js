@@ -16,8 +16,9 @@ import { getArchetype } from '../data/archetypes.js';
 import { activeForm, activePackages, cpuPackages, levelFromXp, xpForLevel } from '../data/levels.js';
 import {
   FORMATS, DIFFS, newCareer, newSeason, nextGame, teamById, myTeam, standings, recordMyGame, simRest, iAmOut, performance, xpForGame,
-  ACHIEVEMENTS, checkAchievements, careerLevel, equipBest, REWARDS, addLine, avg, pct, emptyLine,
+  ACHIEVEMENTS, checkAchievements, careerLevel, equipBest, REWARDS, addLine, avg, pct, emptyLine, addPlayerLine, leaders,
 } from '../career/season.js';
+import { careerLeaderboard } from '../cloud/career.js';
 import { listCareers, getCareer, saveCareer, deleteCareer, activeCareerId, setActiveCareer, saveHighlight, listHighlights, getHighlight, updateHighlight, deleteHighlight, loadAnnouncerLines, saveAnnouncerLines } from '../cloud/career.js';
 import { describe, HL_LABEL } from '../game/highlights.js';
 import { PLAYER_DEFAULTS, LINE_KEYS } from '../data/announcer-lines.js';
@@ -70,7 +71,7 @@ export async function renderCareer(app) {
         </div>
       </div>
       ${last ? lastGameCard(last) : ''}
-      <div class="panel" style="padding:8px"><div class="seg" id="tabs">${[['overview', 'Overview'], ['schedule', 'Schedule'], ['standings', 'Standings'], ['stats', 'Stats'], ['achievements', 'Achievements'], ['highlights', 'Highlights'], ['progress', 'Progression']].map(([k, l]) => `<button data-t="${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      <div class="panel" style="padding:8px"><div class="seg" id="tabs">${[['overview', 'Overview'], ['schedule', 'Schedule'], ['standings', 'Standings'], ['leaders', 'League Leaders'], ['stats', 'My Stats'], ['achievements', 'Achievements'], ['highlights', 'Highlights'], ['progress', 'Progression'], ['board', 'Leaderboard']].map(([k, l]) => `<button data-t="${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       <div id="tab"></div>
     </div>`;
     bindNav(app);
@@ -125,7 +126,8 @@ function seasonSummary(c) {
 function drawTab(el, career, byId, officials) {
   const s = career.season, me = myTeam(s);
   const tname = (id) => teamById(s, id)?.name || '?';
-  const starNames = (t) => t.stars.map(id => esc(displayName(byId[id] || { name: '?' }))).join(' & ');
+  const ppgOf = (id) => { const l = (s.playerStats || {})[id] || (id === career.playerId ? s.stats : null); return l && l.g ? ` <span class="ppg">${avg(l, 'pts')} ppg</span>` : ''; };
+  const starNames = (t) => t.stars.map(id => `${esc(displayName(byId[id] || { name: '?' }))}${ppgOf(id)}`).join(' & ');
   if (tab === 'overview') {
     const st = s.stats;
     el.innerHTML = `
@@ -155,6 +157,34 @@ function drawTab(el, career, byId, officials) {
     el.innerHTML = `<div class="panel"><h2 class="sec">Standings</h2><div class="table-scroll"><table class="tbl"><thead><tr><th>#</th><th>Team</th><th>Stars</th><th>W</th><th>L</th><th>PF</th><th>PA</th><th>Diff</th></tr></thead><tbody>
       ${standings(s).map((r, i) => `<tr class="${r.team.mine ? 'mine' : ''}"><td>${i + 1}${i === 3 ? '' : ''}</td><td><span class="tdot" style="background:${esc(r.team.color)}"></span><b>${esc(r.team.name)}</b>${i < 4 ? ' <span class="muted" style="font-size:11px">playoff spot</span>' : ''}</td>
         <td class="muted">${starNames(r.team)}</td><td>${r.w}</td><td>${r.l}</td><td>${r.pf}</td><td>${r.pa}</td><td>${r.pf - r.pa > 0 ? '+' : ''}${r.pf - r.pa}</td></tr>`).join('')}</tbody></table></div></div>`;
+  }
+  if (tab === 'leaders') {
+    const rows = leaders(s, byId, career);
+    const cols = [['pts', 'PPG'], ['reb', 'RPG'], ['ast', 'APG'], ['stl', 'SPG'], ['blk', 'BPG']];
+    let sortK = el.dataset.sort || 'pts';
+    const sorted = [...rows].sort((a, b) => (b.line.g ? b.line[sortK] / b.line.g : -1) - (a.line.g ? a.line[sortK] / a.line.g : -1));
+    el.innerHTML = `<div class="panel"><h2 class="sec">League leaders <span class="muted">Season ${s.n} · every official player</span></h2>
+      <div class="table-scroll"><table class="tbl"><thead><tr><th>#</th><th>Player</th><th>Team</th><th>GP</th>${cols.map(([k, l]) => `<th class="sortable ${k === sortK ? 'on' : ''}" data-sort="${k}">${l}</th>`).join('')}<th>FG%</th><th>3PT%</th></tr></thead><tbody>
+      ${sorted.map((x, i) => `<tr class="${x.mine ? 'mine' : ''}"><td>${i + 1}</td><td><b>${esc(displayName(x.p))}</b>${x.mine ? ' <span class="pill" style="font-size:9px">YOU</span>' : ''} <span class="muted">${esc(x.p.position)}</span></td>
+        <td><span class="tdot" style="background:${esc(x.team.color)}"></span>${esc(x.team.name)}</td><td>${x.line.g}</td>${cols.map(([k]) => `<td>${avg(x.line, k)}</td>`).join('')}<td>${pct(x.line.fgm, x.line.fga)}</td><td>${pct(x.line.tpm, x.line.tpa)}</td></tr>`).join('')}</tbody></table></div>
+      <p class="muted" style="font-size:12px;margin:8px 0 0">Your games use the real box score; the other teams' games are simulated from each player's ratings. Click a column to sort.</p></div>`;
+    el.querySelectorAll('[data-sort]').forEach(th => th.onclick = () => { el.dataset.sort = th.dataset.sort; drawTab(el, career, byId, officials); });
+  }
+  if (tab === 'board') {
+    el.innerHTML = '<div class="panel"><p class="muted" style="margin:0">Loading the leaderboard…</p></div>';
+    const by = el.dataset.board || 'titles';
+    careerLeaderboard(by).then(rows => {
+      if (tab !== 'board') return;
+      const B = [['titles', '🏆 Titles'], ['wins', 'Wins'], ['ppg', 'PPG'], ['level', 'Level'], ['best', 'Best game']];
+      el.innerHTML = `<div class="panel"><h2 class="sec">MyCareer leaderboard <span class="muted">everyone's careers</span></h2>
+        <div class="seg" style="margin-bottom:12px">${B.map(([k, l]) => `<button data-b="${k}" class="${k === by ? 'on' : ''}">${l}</button>`).join('')}</div>
+        ${rows.error ? `<p class="muted">${esc(rows.error)}</p>` : rows.length ? `<div class="table-scroll"><table class="tbl"><thead><tr><th>#</th><th>Player</th><th>Account</th><th>Lv</th><th>Seasons</th><th>W-L</th><th>🏆</th><th>PPG</th><th>RPG</th><th>APG</th><th>Best</th></tr></thead><tbody>
+          ${rows.map((r, i) => `<tr class="${r.career_id === career.id ? 'mine' : ''}"><td>${i + 1}</td><td><b>${esc(displayName(byId[r.player_id] || { name: r.player_name }))}</b></td><td class="muted">${esc(r.owner)}</td><td>${levelFromXp(r.xp || 0).level}</td><td>${r.seasons}</td><td>${r.wins}-${r.losses}</td><td>${r.titles}</td>
+            <td>${(+r.ppg).toFixed(1)}</td><td>${(+r.rpg).toFixed(1)}</td><td>${(+r.apg).toFixed(1)}</td><td>${r.best_pts} pts</td></tr>`).join('')}</tbody></table></div>`
+          : '<p class="muted" style="margin:0">No careers on the board yet — play some games!</p>'}
+        <p class="muted" style="font-size:12px;margin:8px 0 0">Signed-in players' careers show up here automatically.</p></div>`;
+      el.querySelectorAll('[data-b]').forEach(b => b.onclick = () => { el.dataset.board = b.dataset.b; drawTab(el, career, byId, officials); });
+    });
   }
   if (tab === 'stats') {
     const t = career.totals, st = s.stats, line = (x) => `<td>${x.g}</td><td>${avg(x, 'pts')}</td><td>${avg(x, 'reb')}</td><td>${avg(x, 'ast')}</td><td>${avg(x, 'stl')}</td><td>${avg(x, 'blk')}</td><td>${pct(x.fgm, x.fga)}</td><td>${pct(x.tpm, x.tpa)}</td><td>${pct(x.ftm, x.fta)}</td>`;
@@ -299,6 +329,12 @@ export async function renderCareerPlay(app) {
       career.prog.xp += xp;
       career.games++; if (won) career.wins++; else career.losses++;
       addLine(career.totals, line); addLine(s.stats, line);
+      addPlayerLine(s, career.playerId, line);
+      for (const r of res.box) {
+        const row = roster[r.slot];
+        if (r.slot === 0 || !row?.playerId || !byId[row.playerId]) continue;
+        addPlayerLine(s, row.playerId, { pts: r.pts, reb: r.reb, ast: r.ast, stl: r.stl, blk: r.blk, tov: r.tov, fgm: r.fgm, fga: r.fga, tpm: r.tpm, tpa: r.tpa, ftm: r.ftm, fta: r.fta, dunks: r.dunks });
+      }
       for (const k of Object.keys(career.records)) career.records[k] = Math.max(career.records[k] || 0, line[k] || 0);
       const myScore = res.score[0], oppScore = res.score[1];
       resultRecord = { round: game.round, stage: game.stage, opp: oppTeam.name, myScore, oppScore, won, line, grade: perf.grade, gs: perf.score, xp, at: Date.now(), highlights: [] };

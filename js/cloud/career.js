@@ -52,6 +52,19 @@ export async function deleteCareer(id) {
 export const activeCareerId = () => lread('activeCareer', null);
 export const setActiveCareer = (id) => lwrite('activeCareer', id);
 
+/** Everyone's careers, ranked (supabase function career_leaderboard). */
+export async function careerLeaderboard(by = 'titles') {
+  if (!isConfigured()) return Object.assign([], { error: 'The online leaderboard needs the online version of the game.' });
+  try {
+    const c = await getClient();
+    const { data, error } = await c.rpc('career_leaderboard', { p_by: by });
+    if (error) throw error;
+    return data || [];
+  } catch (e) {
+    return Object.assign([], { error: /function .* does not exist|could not find the function/i.test(e.message || '') ? 'The leaderboard isn\'t switched on yet — the game owner needs to run supabase/mycareer-leaderboard.sql' : e.message });
+  }
+}
+
 // ---------------- highlights ----------------
 /** Save a highlight (with its replay data). Returns where it went. */
 export async function saveHighlight(h) {

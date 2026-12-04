@@ -230,6 +230,13 @@ export class GameSim {
         this._startMove(a, cmd.move, cmd, hoop);
       }
     }
+    // ---- set a screen: V (spin) without the ball — plant your feet and wall off a defender ----
+    if (!a.hasBall && cmd.move === 'spin' && !a.action && a.onGround && !a.defending && !(a.stumble > 0)) {
+      const st = a.data.attributes?.strength ?? 60;
+      a.action = { type: 'screen', t: 0, dur: 1.5, lockFeet: true, power: 0.55 + st * 0.0045 + Math.min(0.25, ((a.data.weightLb || 190) - 190) * 0.002), hit: {} };
+      a.vel.x *= 0.2; a.vel.z *= 0.2;
+      this.emit('screenSet', { actorId: a.id });
+    }
     if (!a.action && a.onGround && cmd.jump) {
       a.vel.y = Math.sqrt(2 * GRAVITY * prof.maxJump);
       a.onGround = false;
@@ -266,9 +273,16 @@ export class GameSim {
     if (moving && a.ftMode && ml > 0.2) a.ftMode = false;
 
     a.defending = !!cmd.defend && !a.action && a.onGround && !a.hasBall;
-    // no sprinting: everyone moves at the same speed; dribble moves (bursts) are what create separation
-    a.energy = Math.min(1, a.energy + prof.staminaRegen * dt * (moving ? 0.5 : 1));
-    const tired = a.energy < 0.25 ? 0.75 + a.energy : 1;
+    // no sprint button — but ratings matter: Speed sets how fast you run, Speed With Ball how fast you dribble,
+    // Perimeter Defense + Speed how fast you slide in your stance, and Stamina how long you can keep it up
+    const at = a.data.attributes || {};
+    const hard = moving && len2(a.vel.x, a.vel.z) > RUN_SPEED * 0.75;
+    if (hard) a.energy = Math.max(0, a.energy - prof.staminaDrain * 0.6 * dt);          // running hard tires you out
+    else a.energy = Math.min(1, a.energy + prof.staminaRegen * dt * (moving ? 0.6 : 1.2)); // walk or stand to get it back
+    const tired = a.energy < 0.3 ? 0.78 + a.energy * 0.73 : 1;
+    const rate = a.hasBall ? 0.86 + 0.0024 * (at.speedWithBall ?? 60)
+      : a.defending ? 0.88 + 0.0012 * ((at.speed ?? 60) + (at.perimeterDefense ?? 60))
+      : 0.9 + 0.0022 * (at.speed ?? 60);
     // defense: in stance you slide at full speed with your hands out, and a ball handler right in front of
     // you (between him and the rim) is slowed down — better defenders slow him more; dribble moves beat it
     let contain = 1;
@@ -285,7 +299,7 @@ export class GameSim {
     }
     a.contained = contain < 1;
     const top = a.held && a.hasBall ? 1.4 : a.posting ? RUN_SPEED * (0.36 + 0.12 * prof.post) * tired
-      : RUN_SPEED * tired * contain;
+      : RUN_SPEED * rate * tired * contain * (this.time < (a.screenedUntil || 0) ? 0.3 : 1);
 
     if (a.action && (a.action.type === 'layup' || a.action.type === 'dunk' || a.action.type === 'move')) {
       // scripted: take-off velocity (finishes) or the burst of a dribble move
@@ -445,7 +459,7 @@ export class GameSim {
   _stepAction(a, dt, shootReleased, hoop) {
     const act = a.action;
     act.t += dt;
-    if (act.type === 'pass' || act.type === 'pumpfake') { if (act.t >= act.dur) a.action = null; return; }
+    if (act.type === 'pass' || act.type === 'pumpfake' || act.type === 'screen') { if (act.t >= act.dur) a.action = null; return; }
     if (act.type === 'move') {
       const k = Math.min(1, act.t / act.dur);
       let sp = act.speed * (k < 0.75 ? 1 : 0.65), bx = act.bx, bz = act.bz;
@@ -541,6 +555,7 @@ export class GameSim {
     // a defender who closes out (or jumps) during your shot still counts: use the worse of start and release
     if (act.kind !== 'ft') act.coverage = Math.max(act.coverage, Math.min(1, this.coverage(a) * (act.styleCov ?? 1)));
     let base = baseChance(a.data, act.kind, act.effDist, act.moveSpeed, act.coverage) - (act.stepback ? 0.03 : 0);
+    if (act.kind !== 'ft') base *= 0.88 + 0.12 * Math.min(1, (a.energy ?? 1) / 0.5); // gassed = shorter jumper
     if (act.style === 'hook') base -= Math.max(0, act.zone.dist - 2.5) * 0.05;  // hooks lose touch from further out
     if (act.style === 'fade') base -= 0.04; // falling away is harder than a set jumper
     const chance = finalChance(base, timing, act.effDist, act.coverage, a.data);
@@ -900,8 +915,20 @@ export class GameSim {
       const push = 2 * R - d, nx = dx / d, nz = dz / d;
       // posting up: strength, size and post skill move people; a set defender with good interior D holds his ground
       const pm = (x, y) => x.posting ? 1 + 0.4 * x.prof.post : x.defending && y.posting ? 1 + 0.5 * (x.data.attributes.interiorDefense ?? 60) / 100 : 1;
-      const ma = (a.data.weightLb || 180) * (1 + a.data.attributes.strength / 100) * pm(a, b);
-      const mb = (b.data.weightLb || 180) * (1 + b.data.attributes.strength / 100) * pm(b, a);
+      const scr = (x) => (x.action?.type === 'screen' ? 3 : 1); // planted feet
+      const ma = (a.data.weightLb || 180) * (1 + a.data.attributes.strength / 100) * pm(a, b) * scr(a);
+      const mb = (b.data.weightLb || 180) * (1 + b.data.attributes.strength / 100) * pm(b, a) * scr(b);
+      for (const [s, o] of [[a, b], [b, a]]) {
+        if (s.action?.type !== 'screen' || s.team === o.team || s.action.hit[o.id] || o.hasBall) continue;
+        s.action.hit[o.id] = true;
+        // fight over it: perimeter D + strength + speed vs. the screener's power
+        const oa = o.data.attributes || {};
+        const fight = Math.max(0.08, Math.min(0.7, 0.2 + ((oa.perimeterDefense ?? 60) + (oa.strength ?? 60) + (oa.speed ?? 60)) / 3 * 0.006 - s.action.power * 0.35));
+        if (this.rng() < fight) { this.emit('screenFought', { actorId: o.id, screener: s.id }); continue; }
+        o.screenedUntil = this.time + 0.45 + s.action.power * 0.35;
+        o.vel.x *= 0.15; o.vel.z *= 0.15;
+        this.emit('screened', { actorId: s.id, victim: o.id });
+      }
       const wa = mb / (ma + mb), wb = ma / (ma + mb);
       a.pos.x -= nx * push * wa; a.pos.z -= nz * push * wa;
       b.pos.x += nx * push * wb; b.pos.z += nz * push * wb;

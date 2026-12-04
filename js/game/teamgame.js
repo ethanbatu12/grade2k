@@ -25,7 +25,7 @@ import { HighlightRecorder } from './highlights.js';
 const CAM_DIST = { close: 3.8, default: 5.4, far: 7.6 };
 export const TEAM_COLORS = [{ jersey: '#1d4ed8', jerseyAccent: '#ffffff' }, { jersey: '#dc2626', jerseyAccent: '#111827' }];
 const SNAP_HZ = { '1v1': 20, '2v2': 15, '3v3': 12, '5v5': 10 };
-const NET_EVENTS = new Set(['shot', 'score', 'miss', 'block', 'steal', 'stealMiss', 'pass', 'catch', 'assist', 'ankles', 'violation', 'foul', 'bite', 'pumpfake', 'swish', 'rim', 'board', 'dunk', 'euroBeat', 'fumble', 'dribbleMove', 'pickup']);
+const NET_EVENTS = new Set(['screened', 'screenFought', 'screenSet', 'shot', 'score', 'miss', 'block', 'steal', 'stealMiss', 'pass', 'catch', 'assist', 'ankles', 'violation', 'foul', 'bite', 'pumpfake', 'swish', 'rim', 'board', 'dunk', 'euroBeat', 'fumble', 'dribbleMove', 'pickup']);
 
 /**
  * @param opts { mode, roster:[{slot, team, kind:'human'|'cpu', cid, name, userId, playerId, build}], mySlot,
@@ -377,6 +377,8 @@ export async function startTeamGame(app, opts) {
         case 'bite': if (mine) hud.callout('He bit on the fake!', 'good'); else if (ev.victim === myId) hud.callout('You bit on the fake!', 'bad'); break;
         case 'ankles': if (mine) { hud.feedback('Ankles!', `${DRIBBLE_MOVES[ev.move]?.name || 'Move'}`, 'green dark', 1200); sfx.play('green'); } else if (ev.victim === myId) hud.callout('They broke your ankles!', 'bad'); break;
         case 'euroBeat': if (mine) hud.callout('Euro! He went the wrong way', 'good'); break;
+        case 'screened': if (mine) hud.callout('Great screen!', 'good'); else if (ev.victim === myId) hud.callout('Screened!', 'bad'); break;
+        case 'screenFought': if (ev.actorId === myId) hud.callout('Fought over the screen', 'good'); break;
         case 'stealMiss': if (mine && ev.why === 'far') hud.callout('Too far to reach — get closer'); break;
         case 'shot': if (mine) {
           if (ev.kind === 'dunk' || ev.kind === 'layup') hud.feedback(ev.grade || (ev.kind === 'dunk' ? 'Dunk!' : 'Layup'), showDetails ? `${Math.round(ev.chance * 100)}% make chance` : '', 'make', 900);
@@ -545,6 +547,7 @@ export async function startTeamGame(app, opts) {
       else if (meA.held && meA.hasBall) hud.setPrompt(mates.length > 1 ? `Dribble picked up — shoot, pass (<kbd>1</kbd>${mates.length > 2 ? `–<kbd>${mates.length - 1}</kbd>` : ''} or <kbd>${pk('freeThrow')}</kbd>) or pivot (moving = travel)` : 'Dribble picked up — shoot or pivot (moving = travel)');
       else if (meA.posting) hud.setPrompt(`Posting up · <kbd>${pk('shoot')}</kbd> hook · <kbd>${pk('cross')}</kbd> drop step · <kbd>${pk('spin')}</kbd> spin · <kbd>${pk('hesi')}</kbd> shimmy · <kbd>${pk('stepback')}</kbd> fade`);
       else if (meA.hasBall && mates.length > 1) hud.setPrompt(`<kbd>1</kbd>${mates.length > 2 ? `–<kbd>${mates.length - 1}</kbd>` : ''} pass to that teammate · <kbd>${pk('freeThrow')}</kbd> quick pass · <kbd>${pk('shoot')}</kbd> shoot · quick tap = pump fake`);
+      else if (holder && holder.team === myTeam && holder !== meA) hud.setPrompt(`Off the ball: <kbd>${pk('spin')}</kbd> set a screen on his defender`);
       else if (!holder && !sim.ball.dead) hud.setPrompt(`Loose ball — <kbd>${pk('jump')}</kbd> to go up for the rebound!`);
       else if (holder && holder.team !== myTeam) hud.setPrompt(`Defense: hold <kbd>${pk('defend')}</kbd> hands out (slows him) · <kbd>${pk('steal')}</kbd> steal · <kbd>${pk('jump')}</kbd> contest`);
       else hud.setPrompt('');

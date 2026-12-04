@@ -142,7 +142,9 @@ export class CpuBrain {
     if (this.planT <= 0 || !this.plan) {
       this.planT = 0.35 + rng() * 0.4 + (1 - d.iq) * 0.3;
       const open = cover < 0.3 + (rating - 60) * 0.004;
-      const wantShoot = (open && rating + rng() * 25 > 70 && dist < 9) || clock < 3.5;
+      // right after the check, give the defense a second to get set (no instant snipes off the check)
+      const settled = !this.match || this.match.liveAt == null || sim.time - this.match.liveAt > 1.1;
+      const wantShoot = (open && settled && rating + rng() * 25 > 70 && dist < 9) || clock < 3.5;
       const beatDefender = !opp || oppBetween < 0.2 || oppD > 2.4 ||
         (rng() < 0.35 + (a.ballHandle + a.speedWithBall - (opp.data.attributes.perimeterDefense * 2)) * 0.004);
       const canFinish = a.drivingLayup > 55 || a.drivingDunk > 60;

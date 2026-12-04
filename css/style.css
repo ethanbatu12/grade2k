@@ -466,3 +466,5 @@ h2.sec { display: flex; gap: 8px; align-items: baseline; font-size: 16px; text-t
 .ann-p.on { border-color: var(--accent); } .ann-p .muted { font-size: 12px; }
 .ann-layout textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; }
 @media (max-width: 760px) { .ann-layout { grid-template-columns: 1fr; } .ann-list { max-height: 220px; } }
+.ppg { font-size: 11px; color: var(--accent2); font-weight: 700; margin-left: 3px; }
+th.sortable { cursor: pointer; } th.sortable.on { color: var(--accent); }

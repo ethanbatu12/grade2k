@@ -107,7 +107,7 @@ export class HalfCourtTeamMatch extends Rules {
         this.toss.t += dt;
         const k = Math.min(1, this.toss.t / 0.8);
         b.override = this._tossPos(k);
-        if (k >= 1) { b.override = null; b.dead = false; this.phase = 'live'; this.toss = null; this.shotClock = 24; this.say('Ball in!', 'good'); }
+        if (k >= 1) { b.override = null; b.dead = false; this.phase = 'live'; this.toss = null; this.shotClock = 24; this.liveAt = this.sim.time; this.say('Ball in!', 'good'); }
       } else { this.phaseT -= dt; if (this.phaseT <= 0) this.toss = { t: 0 }; }
       return;
     }

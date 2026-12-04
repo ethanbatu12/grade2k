@@ -96,6 +96,26 @@ export class TeamBrain extends CpuBrain {
   /** Off the ball on offense: space the floor, bigs in the post, cut when your man ball-watches. */
   offBall(cmd, holder, hoop, dt) {
     const { me, rng } = this;
+    // now and then go set a screen on the ball handler's defender (smarter CPUs do it more)
+    if (holder && !me.action) {
+      this.screenT = (this.screenT ?? 2 + rng() * 3) - dt;
+      if (this.screenT <= 0 && !this.screening) { this.screenT = 4 + rng() * 5; if (rng() < 0.35 * (0.5 + this.d.iq)) this.screening = 2.5; }
+      if (this.screening > 0) {
+        this.screening -= dt;
+        const opp = this.opps().map(o => [o, len(o.pos.x - holder.pos.x, o.pos.z - holder.pos.z)]).sort((x, y) => x[1] - y[1])[0];
+        if (opp && opp[1] < 3) {
+          const d = opp[0];
+          // stand on the defender's side, between him and where the handler wants to go (the rim)
+          const hx = hoop.x - holder.pos.x, hz = hoop.z - holder.pos.z, hl = len(hx, hz) || 1;
+          const side = (me.pos.z - d.pos.z) >= 0 ? 1 : -1;
+          const tx = d.pos.x + (-hz / hl) * 0.75 * side, tz = d.pos.z + (hx / hl) * 0.75 * side;
+          const away = this.move(cmd, tx, tz, false, 0.2);
+          if (away < 0.45) { cmd.move = 'spin'; this.screening = 0; }
+          return cmd;
+        }
+        this.screening = 0;
+      }
+    }
     const s = hoop.side;
     const mates = this.mates().filter(a => a !== holder);
     const i = Math.max(0, mates.indexOf(me));

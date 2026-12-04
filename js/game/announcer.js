@@ -189,6 +189,7 @@ export class Announcer {
         case 'block': this._runReset(); this.say(this._line('block', p), P.high, 1.8); break;
         case 'steal': if (Math.random() < (ev.intercept ? 0.35 : 0.5)) this.say(this._line('steal', p), P.low + 0.5, 1.5); break;
         case 'ankles': this.say(this._line('ankles', p), P.high, 2); break;
+        case 'screened': if (Math.random() < 0.3) this.say(this._line('screen', p), P.low + 0.5, 1.3); break;
         case 'foul': if (ev.kind === 'shooting' && Math.random() < 0.4) this.say(`Foul on the shot. ${this.nameOf(this.who(ev.on))} heads to the line.`, P.low, 1); break;
       }
     }

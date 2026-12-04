@@ -222,6 +222,16 @@ export class CharacterAnimator {
         }
       }
     }
+    // setting a screen: feet wide and planted, low, arms crossed over the chest
+    if (act && act.type === 'screen') {
+      hipsY -= 0.06 * H;
+      T.spine[0] = 0.08; T.chest[0] = 0.04; T.hips[1] = 0; T.chest[1] = 0;
+      for (const s of ['L', 'R']) {
+        T['upper' + s] = [-0.95, 0, sideSign(s) * 0.12];
+        T['fore' + s] = [-1.75, sideSign(s) * 0.5, 0];
+        T['hand' + s] = [0, 0, 0];
+      }
+    }
     // in the air without an action: arms up (rebound / celebration)
     if (!ground && !act && !hasBall) {
       for (const s of ['L', 'R']) { T['upper' + s] = [-2.6, 0, sideSign(s) * 0.25]; T['fore' + s] = [-0.25, 0, 0]; }
