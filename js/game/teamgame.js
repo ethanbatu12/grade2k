@@ -60,7 +60,7 @@ export async function startTeamGame(app, opts) {
   scene.environment = envTex; scene.environmentIntensity = 0.35;
 
   // ---------- simulation (everyone builds the same one; only the host/local steps it) ----------
-  const players = roster.map(r => ({ ...r.build, id: `s${r.slot}`, team: r.team, appearance: { ...(r.build.appearance || {}), ...TEAM_COLORS[r.team] } }));
+  const players = roster.map(r => ({ ...r.build, baseId: r.build.id, id: `s${r.slot}`, team: r.team, appearance: { ...(r.build.appearance || {}), ...TEAM_COLORS[r.team] } }));
   const humans = new Set(roster.filter(r => r.kind === 'human').map(r => `s${r.slot}`));
   let sim, match, brains;
   function newGame() {
@@ -83,7 +83,7 @@ export async function startTeamGame(app, opts) {
   });
   // Mixamo bodies (Settings → Mixamo): the game's own animations drive realistic Mixamo characters
   try {
-    if (await prepareMixamoBody()) for (let i = 0; i < views.length; i++) await attachMixamoBody(views[i].char, players[i], { mine: i === mySlot && !isReplay, shadows: settings.shadows && players.length <= 4 });
+    if (await prepareMixamoBody({ players })) for (let i = 0; i < views.length; i++) await attachMixamoBody(views[i].char, players[i], { mine: i === mySlot && !isReplay, shadows: settings.shadows && players.length <= 4 });
   } catch (e) { console.warn('mixamo', e); }
   // name tags over teammates / opponents
   const tags = document.createElement('div'); tags.className = 'name-tags'; root.appendChild(tags);

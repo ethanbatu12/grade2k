@@ -14,6 +14,49 @@ const smooth = (e0, e1, x) => { const t = Math.max(0, Math.min(1, (x - e0) / (e1
 const damp = (k, dt) => 1 - Math.exp(-k * dt);
 const lerp = (a, b, t) => a + (b - a) * t;
 
+/**
+ * Real footwork for dribble moves: which foot steps when, and where it lands (relative to where the body will be,
+ * in heights H: side +1 = the player's right, fwd + = in front). Between steps a foot stays PLANTED on the floor
+ * (no skating). s0 = the hand the move starts in (+1 right), h = handle skill 0..1 (elite = wider, lower, sharper).
+ */
+function footwork(move, s0, h, spinDir) {
+  const w = 0.85 + 0.35 * h, s1 = -s0;
+  switch (move) {
+    case 'cross': return [
+      { f: s0, k0: 0.0, k1: 0.26, side: s0 * 0.2 * w, fwd: 0.07, lift: 0.04 },        // sell: plant the ball-side foot WIDE
+      { f: s1, k0: 0.36, k1: 0.7, side: s1 * 0.22 * w, fwd: 0.05, lift: 0.06 },       // push off it: big jab step the other way
+      { f: s0, k0: 0.66, k1: 1.0, side: s0 * 0.05, fwd: 0.02, lift: 0.08 },           // trail foot comes through
+    ];
+    case 'btl': return [
+      { f: s1, k0: 0.0, k1: 0.3, side: s1 * 0.13, fwd: 0.2 * w, lift: 0.05 },         // scissor: the receiving-side leg steps forward…
+      { f: s0, k0: 0.04, k1: 0.34, side: s0 * 0.14, fwd: -0.13 * w, lift: 0.04 },     // …the other drops back: ball goes through the gap
+      { f: s0, k0: 0.68, k1: 1.0, side: s0 * 0.11, fwd: 0.06, lift: 0.07 },
+    ];
+    case 'btb': return [
+      { f: s0, k0: 0.0, k1: 0.2, side: s0 * 0.13, fwd: 0.05, lift: 0.03 },
+      { f: s1, k0: 0.2, k1: 0.58, side: s1 * 0.2 * w, fwd: 0.12, lift: 0.07 },         // step across as the ball wraps behind
+      { f: s0, k0: 0.56, k1: 0.95, side: s0 * 0.06, fwd: 0.1, lift: 0.08 },
+    ];
+    case 'hesi': return [
+      { f: s0, k0: 0.0, k1: 0.18, side: s0 * 0.12, fwd: -0.03, lift: 0.03 },          // chop-chop to a fake stop, staggered stance
+      { f: s1, k0: 0.06, k1: 0.28, side: s1 * 0.12, fwd: 0.09, lift: 0.03 },
+      { f: s0, k0: 0.5, k1: 0.76, side: s0 * 0.1, fwd: 0.3 * w, lift: 0.1 },          // then explode: long first step
+      { f: s1, k0: 0.72, k1: 1.0, side: s1 * 0.1, fwd: 0.22, lift: 0.1 },
+    ];
+    case 'stepback': return [
+      { f: s1, k0: 0.0, k1: 0.14, side: s1 * 0.1, fwd: 0.2, lift: 0.02 },             // plant the front foot hard…
+      { f: s1, k0: 0.2, k1: 0.58, side: s1 * 0.12, fwd: 0.02, lift: 0.06 },           // …and hop back, both feet landing square to shoot
+      { f: s0, k0: 0.14, k1: 0.52, side: s0 * 0.12, fwd: -0.02, lift: 0.05 },
+    ];
+    case 'spin': { const pv = spinDir > 0 ? -1 : 1; return [                              // reverse pivot: one foot pivots, the other swings around
+      { f: -pv, k0: 0.08, k1: 0.42, side: -pv * 0.16, fwd: -0.16, lift: 0.07 },
+      { f: pv, k0: 0.4, k1: 0.74, side: pv * 0.13, fwd: 0.1, lift: 0.07 },
+      { f: -pv, k0: 0.7, k1: 1.0, side: -pv * 0.12, fwd: 0.12, lift: 0.06 },
+    ]; }
+  }
+  return null;
+}
+
 /** Rotate `bone` (minimal rotation) so the direction bone->child points along `dir` (world). */
 function aim(bone, child, dir) {
   bone.getWorldPosition(t1); child.getWorldPosition(t2);
@@ -146,27 +189,47 @@ export class CharacterAnimator {
       hipsY -= 0.05 * H * q;
       T.spine[0] += 0.18 * q;
       switch (act.move) {
-        case 'cross': // low snap across the body: hips drop and shift, shoulders swing, off arm swings through
-          hipsY -= 0.03 * H * arc * q;
-          T.hips[2] = -dh * 0.16 * arc * q; T.chest[1] = dh * 0.32 * arc * q; T.head[1] = -dh * 0.15 * arc;
-          T['upper' + DH] = [-0.35, 0, sideSign(DH) * (0.25 + 0.5 * arc)]; T['fore' + DH] = [-0.6, 0, 0];
+        case 'cross': { // SELL on the ball side, POUND it across low, then explode the other way
+          const s0 = act.startHand ?? 1, h = act.skill ?? actor.prof?.handle ?? 0.5;
+          const sell = k < 0.3 ? Math.sin(k / 0.3 * Math.PI / 2) : Math.max(0, 1 - (k - 0.3) / 0.15);
+          const snap = Math.sin(Math.min(1, Math.max(0, (k - 0.26) / 0.42)) * Math.PI);
+          const push = smooth(0.42, 0.78, k) * (1 - 0.6 * smooth(0.88, 1, k));
+          hipsY -= (0.035 + 0.035 * h) * H * (0.6 * sell + snap + 0.8 * push) * q;
+          // the sell: shoulders dip and turn toward the ball, head and eyes go with it
+          T.chest[1] += -s0 * 0.45 * sell * q; T.spine[1] += -s0 * 0.15 * sell; T.spine[2] += s0 * 0.2 * sell * q; T.hips[2] += s0 * 0.08 * sell; T.head[1] += -s0 * 0.18 * sell; T.head[0] -= 0.08 * sell;
+          T['upper' + DO] = [-0.75 * sell - 0.35, 0, sideSign(DO) * 0.3]; // off arm up as if he's about to go that way
+          // the snap: chest whips across, hips follow
+          T.chest[1] += s0 * 0.34 * snap * q; T.hips[1] += s0 * 0.14 * snap;
+          // the push: whole body leans into the new direction, low
+          T.spine[2] += -s0 * (0.12 + 0.08 * h) * push; T.hips[2] += -s0 * 0.1 * push; T.spine[0] += 0.12 * push;
+          T.head[1] -= 0.55 * T.chest[1]; // eyes stay on the defender
+          // the hand that just let go swings through for balance
+          if (k > 0.5) { T['upper' + DO] = [0.25 * push - 0.3, 0, sideSign(DO) * (0.3 + 0.25 * push)]; T['fore' + DO] = [-0.7, 0, 0]; }
           break;
-        case 'btl': // deep, wide crouch, ball goes through the legs
-          hipsY -= 0.06 * H * arc * q; T.spine[0] += 0.12 * arc;
-          T.hips[2] = -dh * 0.08 * arc; T.chest[1] = dh * 0.12 * arc;
+        }
+        case 'btl': { // scissor stance, deep, ball through the legs; chest stays up, eyes up
+          const s0 = act.startHand ?? 1;
+          hipsY -= 0.07 * H * arc * q; T.spine[0] += 0.1 * arc;
+          T.hips[1] += s0 * 0.22 * arc; T.chest[1] += -s0 * 0.1 * arc; T.head[1] -= 0.5 * (T.chest[1] + T.hips[1]);
+          T.hips[2] = -dh * 0.06 * arc;
           T['upper' + DH] = [-0.15 + 0.3 * arc, 0, sideSign(DH) * 0.15]; T['fore' + DH] = [-0.35, 0, 0];
           break;
+        }
         case 'btb': // ball hand wraps behind the hips, chest turns away from the defender
           T['upper' + DH] = [0.75 * arc, 0, sideSign(DH) * (0.2 + 0.25 * arc)]; T['fore' + DH] = [-0.9 * arc, 0, 0];
           T.chest[1] = -dh * 0.22 * arc * q; T.hips[2] = dh * 0.06 * arc;
+          hipsY -= 0.03 * H * arc * q; T.head[1] = -0.5 * T.chest[1];
           break;
         case 'hesi': // sell the stop: stand up, head up, ball high — then dip and go
-          if (k < 0.45) { hipsY += 0.05 * H * q; T.spine[0] = 0.0; T.head[0] = -0.14; T.chest[0] = -0.05; }
-          else { const g = (k - 0.45) / 0.55; T.spine[0] += 0.25 * Math.sin(g * Math.PI) * q; hipsY -= 0.04 * H * Math.sin(g * Math.PI); }
+          if (k < 0.45) { const u = Math.sin(Math.min(1, k / 0.2) * Math.PI / 2); hipsY += 0.05 * H * q * u; T.spine[0] -= 0.12 * u; T.head[0] = -0.16 * u; T.chest[0] = -0.06 * u;
+            T['upper' + DO] = [-0.35, 0, sideSign(DO) * 0.25]; } // stands up like he's pulling up to shoot
+          else { const g = (k - 0.45) / 0.55, b2 = Math.sin(Math.min(1, g * 1.4) * Math.PI); T.spine[0] += 0.3 * b2 * q; T.chest[0] += 0.06 * b2; hipsY -= 0.06 * H * b2 * q; // dip and explode: shoulders low, past the hip
+            T['upper' + DO] = [-0.2 - 0.5 * b2, 0, sideSign(DO) * 0.45]; }
           break;
         case 'stepback': // push back off the front foot: small hop, lean back, chest to the rim
-          hipsY += 0.06 * H * Math.sin(Math.min(1, k / 0.6) * Math.PI) * q;
-          T.spine[0] = -0.12; T.chest[0] = -0.06; T['upper' + DO] = [-0.9, 0, sideSign(DO) * 0.3];
+          hipsY += 0.06 * H * Math.sin(Math.min(1, Math.max(0, (k - 0.12) / 0.5)) * Math.PI) * q;
+          if (k < 0.15) { hipsY -= 0.04 * H * Math.sin(k / 0.15 * Math.PI); T.spine[0] += 0.15; } // load on the front foot
+          T.spine[0] = k < 0.15 ? T.spine[0] : -0.1; T.chest[0] = -0.06; hipsY -= 0.05 * H * smooth(0.55, 0.75, k) * (1 - smooth(0.85, 1, k)); T['upper' + DO] = [-0.55, 0, sideSign(DO) * 0.4]; T['fore' + DO] = [-1.0, 0, 0]; // land low, ready to rise; off arm bent, creating space
           break;
         case 'euro': { // ball gathered at the chest, body sways one way then lunges the other
           const side = (k < 0.42 ? 1 : -1) * (act.euroSide ?? 1);
@@ -262,6 +325,9 @@ export class CharacterAnimator {
     let ikWant = { L: 0, R: 0 };
     let footMode = 'stride';
     if (hasBall && (!act || moving)) { ikWant[DH] = 1; }
+    if (hasBall && moving && ['cross', 'btl'].includes(act.move) && !act.switched) {
+      const k = act.t / act.dur; ikWant[DH === 'R' ? 'L' : 'R'] = smooth(0.34, 0.5, k) * 0.85; // the other hand comes to meet it
+    }
     if (act) {
       const type = act.type;
       if (type === 'jumpshot' || type === 'freethrow') {
@@ -362,7 +428,53 @@ export class CharacterAnimator {
     const hipLocalY = d.hipY + this.hipsOff.y;
     const stride = sp > 0.05 ? Math.min(1.9, sp / freq) * (defend ? 0.7 : 1) : 0;
     const dirL = sp > 0.05 ? new THREE.Vector2(localLeft, localFwd).normalize() : new THREE.Vector2(0, 1);
+    // dribble-move footwork (planted feet, real steps) — see footwork()
+    let fwPlan = null;
+    if (act && act.type === 'move' && ground) {
+      const steps = footwork(act.move, act.startHand ?? 1, act.skill ?? actor.prof?.handle ?? 0.5, act.spinDir ?? 1);
+      if (steps) {
+        if (!this.fw || this.fw.move !== act.move || act.t < this.fw.lastT - 0.02) {
+          const at = (s) => this.feet[s] ? this.feet[s].clone().applyMatrix4(root.matrixWorld) : root.position.clone();
+          this.fw = { move: act.move, lastT: act.t, steps, pos: { L: at('L'), R: at('R') }, from: { L: null, R: null } };
+        }
+        this.fw.lastT = act.t;
+        fwPlan = this.fw;
+      }
+    } else this.fw = null;
+    const fwTarget = (s) => {
+      // where this foot is right now: planted, or mid-step toward its landing spot
+      const k = Math.min(1, act.t / act.dur), fw = fwPlan;
+      const sv = s === 'R' ? 1 : -1;
+      const step = fw.steps.find(st => st.f === sv && k >= st.k0 && k < st.k1);
+      const done = fw.steps.filter(st => st.f === sv && k >= st.k1).pop();
+      const land = (st) => {
+        // landing spot = where the body will be when the foot lands + the offset (in the body's frame)
+        const rem = Math.max(0, (st.k1 - k) * act.dur);
+        const bx = actor.pos.x + actor.vel.x * rem, bz = actor.pos.z + actor.vel.z * rem;
+        const f = actor.facing, fx = Math.sin(f), fz = Math.cos(f), rx = -Math.cos(f), rz = Math.sin(f);
+        return new THREE.Vector3(bx + (rx * st.side + fx * st.fwd) * H, 0, bz + (rz * st.side + fz * st.fwd) * H);
+      };
+      let wp, lift = 0;
+      if (step) {
+        if (fw.from[s] !== step) { fw.from[s] = step; fw.start = fw.start || {}; fw.start[s] = fw.pos[s].clone(); }
+        const u = (k - step.k0) / (step.k1 - step.k0), e = u * u * (3 - 2 * u);
+        const to = land(step);
+        wp = fw.start[s].clone().lerp(to, e);
+        lift = Math.sin(u * Math.PI) * step.lift * H;
+        fw.pos[s] = wp.clone();
+      } else {
+        fw.landed ||= {};
+        if (done && fw.landed[s] !== done) { fw.pos[s] = land(done); fw.landed[s] = done; fw.from[s] = 'planted'; }
+        wp = fw.pos[s];
+      }
+      const loc = root.worldToLocal(new THREE.Vector3(wp.x, root.position.y, wp.z));
+      // a foot can't end up somewhere the leg can't reach
+      const r = Math.hypot(loc.x, loc.z), maxR = 0.45 * legLen;
+      if (r > maxR) { loc.x *= maxR / r; loc.z *= maxR / r; }
+      return new THREE.Vector3(loc.x, d.ankleY + lift, loc.z);
+    };
     const footTarget = (s) => {
+      if (fwPlan) return fwTarget(s);
       const side = sideSign(s);
       const off = s === 'L' ? 0 : Math.PI;
       const wide = defend ? 0.16 * H : (hasBall ? 0.115 * H : 0.095 * H);
@@ -401,7 +513,7 @@ export class CharacterAnimator {
     for (const s of ['L', 'R']) {
       const want = footTarget(s);
       if (!this.feet[s]) this.feet[s] = want.clone();
-      this.feet[s].lerp(want, damp(ground ? 30 : 14, dt));
+      this.feet[s].lerp(want, damp(fwPlan ? 60 : ground ? 30 : 14, dt));
       const target = this.feet[s].clone().applyMatrix4(root.matrixWorld);
       const thigh = b['thigh' + s], shin = b['shin' + s], foot = b['foot' + s];
       thigh.getWorldPosition(t5);
@@ -449,7 +561,7 @@ export class CharacterAnimator {
           else target = bp.clone().addScaledVector(left, sideSign(s) * R * (0.7 + 0.35 * fq)).addScaledVector(fwd, -R * 0.5 * (1 - fq));
         } else {
           // dribble: palm rides the top of the ball, but the hand never dips below mid-thigh
-          const minY = actor.pos.y + 0.4 * H;
+          const minY = actor.pos.y + (act && act.type === 'move' ? 0.36 - 0.07 * (act.skill ?? 0.5) : 0.4) * H;
           target = bp.clone().add(new THREE.Vector3(0, R + 0.015, 0));
           if (target.y < minY) target.y = minY;
         }

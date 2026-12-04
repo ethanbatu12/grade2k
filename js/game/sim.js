@@ -541,6 +541,11 @@ export class GameSim {
       if (act.move === 'stepback') a.facing = Math.atan2(hoop.x - a.pos.x, hoop.z - a.pos.z);
       if (!act.switched && k >= 0.5 && MOVES[act.move].switchHand) { a.dribbleHand *= -1; act.switched = true; }
       if (k >= 1) {
+        // hand the ball back to the normal dribble without a pop: start the next bounce from where the move left it
+        if (a.hasBall && !MOVES[act.move].post) {
+          const endY = this._moveBallPos(a, act).y, sl = 1 - (a.prof.handle ?? 0.5), handY = a.prof.heightM * (0.45 + sl * 0.1);
+          a.dribblePhase = Math.acos(Math.max(0, Math.min(1, (endY - BALL.r) / (handY - BALL.r))));
+        }
         a.action = null; a.lastMoveEnd = this.time;
         // cooldown: better handlers recover sooner; chaining move after move gets slower (no spamming)
         a.moveCd = act.cd;
@@ -733,6 +738,15 @@ export class GameSim {
     const sl = act.sloppy ?? 0.5; // weak handlers: wider, higher, further from the body
     let side = s0 + (s1 - s0) * e, fwd = 0.3 + sl * 0.08;
     let y = BALL.r + (H * (0.36 + sl * 0.08) - BALL.r) * Math.abs(Math.cos(k * Math.PI)); // one low bounce mid-move
+    if (act.move === 'cross') {
+      // a real crossover: sell it on the ball side (ball pushed out wide in the hand), then POUND it low across
+      // the body in a V — one hard bounce between the feet — up into the other hand. Elite handlers: lower, tighter, quicker.
+      const hy = H * (0.33 + sl * 0.12), out = 0.16 * (1 - sl * 0.6);
+      if (k < 0.3) { const u = k / 0.3; side = s0 * (1 + out * Math.sin(u * Math.PI / 2)); y = hy + H * 0.03 * Math.sin(u * Math.PI); fwd = 0.24; }
+      else if (k < 0.48) { const u = (k - 0.3) / 0.18; side = s0 * (1 + out) * (1 - u); y = hy + (BALL.r - hy) * u * u; fwd = 0.24 + 0.14 * u; }
+      else if (k < 0.66) { const u = (k - 0.48) / 0.18; side = s1 * u; y = BALL.r + (hy - BALL.r) * (1 - (1 - u) * (1 - u)); fwd = 0.38 - 0.1 * u; }
+      else { side = s1; y = hy; fwd = 0.28; }
+    }
     if (act.move === 'btl') { fwd = 0.05 + 0.25 * Math.abs(1 - 2 * k); y = BALL.r + (H * 0.38 - BALL.r) * Math.abs(Math.cos(k * Math.PI)); }
     if (act.move === 'btb') { fwd = 0.3 - 0.62 * Math.sin(k * Math.PI); }
     if (act.move === 'spin' || act.move === 'postspin') { side = s0; fwd = 0.18; y = H * 0.42; }
@@ -1204,7 +1218,7 @@ export class GameSim {
   /** Compact state for the wire (everything the renderer and HUD need, nothing more). */
   netState(withStats = true) {
     const r = (v) => Math.round(v * 1000) / 1000;
-    const act = (x) => x && { type: x.type, t: r(x.t), dur: x.dur, move: x.move, kind: x.kind, released: x.released, startHand: x.startHand, switched: x.switched,
+    const act = (x) => x && { type: x.type, t: r(x.t), dur: x.dur, move: x.move, kind: x.kind, released: x.released, startHand: x.startHand, switched: x.switched, skill: x.skill != null ? Math.round(x.skill * 100) / 100 : undefined,
       spinDir: x.spinDir, euroSide: x.euroSide, pkg: x.pkg, tApex: x.tApex, dq: x.dq, gatherT: x.gatherT, hang: x.hang, relT: x.relT, hx: x.hx, hz: x.hz, fill: x.fill != null ? r(x.fill) : undefined, meter: x.meter, startFacing: x.startFacing };
     return {
       t: r(this.time),

@@ -156,46 +156,71 @@ export class MixamoPlayer {
 
 // ---------------- Mixamo bodies driven by the game's own animations (see character/retarget.js) ----------------
 // mode: 'off' | 'me' (only your player — to test) | 'all' (every player). Everyone gets 'all' by default:
-// the game ships its own Mixamo character (assets/mixamo/character.glb), so every friend sees the same bodies.
+// the game ships its own Mixamo characters (assets/mixamo/), so every friend sees the same bodies.
 const MODE_KEY = 'grade2k.mixamo.body2';
-export const SHARED_CHARACTER_URL = 'assets/mixamo/character.glb';
+// The game's built-in Mixamo characters. Each player always gets the same one (picked from their id), so
+// everyone looks a bit different and every friend sees the same body on the same player.
+export const CHARACTERS = ['assets/mixamo/character.glb'];
+export const SHARED_CHARACTER_URL = CHARACTERS[0];
 export const mixamoBodyMode = () => localStorage.getItem(MODE_KEY) || 'all';
 export const setMixamoBodyMode = (m) => localStorage.setItem(MODE_KEY, m);
 export const keepOwnHeads = () => localStorage.getItem(MODE_KEY + '.head') !== '0';
 export const setKeepOwnHeads = (v) => localStorage.setItem(MODE_KEY + '.head', v ? '1' : '0');
-let template = null, templateKey = null, cloneFn = null, loading = null;
-/**
- * Load the Mixamo character once; later calls reuse it. A character you uploaded on the Mixamo page (this
- * browser only) wins; otherwise everyone gets the game's own shared character.
- */
-export async function prepareMixamoBody({ url = null, force = false } = {}) {
-  if (!url && mixamoBodyMode() === 'off' && !force) return null;
-  const files = url ? {} : await getAllSlots().catch(() => ({}));
-  const key = url || (files.character ? `slot:${files.character.at}` : 'shared');
-  if (template && templateKey === key) return template;
-  if (loading?.key === key) return loading.p;
+let cloneFn = null;
+const templates = new Map();   // key -> loaded model
+const loading = new Map();     // key -> promise
+const hash = (s) => { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+/** Which built-in character a player gets (same answer on every computer). */
+export const characterFor = (player) => {
+  const pick = player?.appearance?.mixamo;
+  if (Number.isInteger(pick) && pick >= 0 && pick < CHARACTERS.length) return CHARACTERS[pick];
+  return CHARACTERS[hash(player?.baseId || player?.id || player?.name || '') % CHARACTERS.length];
+};
+async function loadModel(key, src) {
+  if (templates.has(key)) return templates.get(key);
+  if (loading.has(key)) return loading.get(key);
   const p = (async () => {
     cloneFn ||= (await import('three/addons/utils/SkeletonUtils.js')).clone;
     const { isMixamoRig } = await import('./character/retarget.js');
     let model;
-    if (files.character) model = (await getLoader()).parse(files.character.buf, '');
-    else {
-      const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
-      model = (await new GLTFLoader().loadAsync(url || SHARED_CHARACTER_URL)).scene;
-    }
+    if (src.buf) model = (await getLoader()).parse(src.buf, '');
+    else model = (await new (await import('three/addons/loaders/GLTFLoader.js')).GLTFLoader().loadAsync(src.url)).scene;
     if (!isMixamoRig(model)) throw new Error("That character doesn't have a Mixamo skeleton (download it from mixamo.com as FBX Binary, T-pose)");
-    template = model; templateKey = key;
-    return template;
+    templates.set(key, model);
+    return model;
   })();
-  loading = { key, p };
-  try { return await p; } catch (e) { console.warn('Mixamo character', e); if (force) throw e; return template; } finally { if (loading?.p === p) loading = null; }
+  loading.set(key, p);
+  try { return await p; } finally { loading.delete(key); }
 }
-/** Start downloading the shared character in the background so the first game doesn't wait for it. */
-export function preloadMixamoBody() { if (mixamoBodyMode() !== 'off') prepareMixamoBody().catch(() => {}); }
-/** Give a game character a Mixamo body (if Mixamo bodies are on for this player and a character is loaded). */
+async function uploaded() { const f = await getAllSlots().catch(() => ({})); return f.character || null; }
+/**
+ * Get Mixamo bodies ready. A character you uploaded on the Mixamo page (this browser only) is used for
+ * everyone; otherwise the game's built-in characters. Returns something truthy when bodies are on.
+ */
+export async function prepareMixamoBody({ url = null, force = false, players = null } = {}) {
+  if (!url && mixamoBodyMode() === 'off' && !force) return null;
+  try {
+    if (url) return await loadModel(url, { url });
+    const up = await uploaded();
+    if (up) return await loadModel(`slot:${up.at}`, up);
+    const urls = players ? [...new Set(players.map(characterFor))] : [CHARACTERS[0]];
+    const ms = await Promise.all(urls.map(u => loadModel(u, { url: u }).catch(e => { console.warn('Mixamo character', u, e); return null; })));
+    return ms.find(Boolean) || null;
+  } catch (e) { console.warn('Mixamo character', e); if (force) throw e; return null; }
+}
+/** Start downloading the built-in characters in the background so the first game doesn't wait for them. */
+export function preloadMixamoBody() {
+  if (mixamoBodyMode() === 'off') return;
+  (async () => { for (const u of CHARACTERS) await loadModel(u, { url: u }).catch(() => {}); })();
+}
+/** Give a game character a Mixamo body (if Mixamo bodies are on for this player). */
 export async function attachMixamoBody(char, player, { mine = false, shadows = true } = {}) {
   const mode = mixamoBodyMode();
-  if (!template || mode === 'off' || (mode === 'me' && !mine)) return null;
+  if (mode === 'off' || (mode === 'me' && !mine)) return null;
+  const up = await uploaded();
+  const u = characterFor(player);
+  const template = up ? templates.get(`slot:${up.at}`) : (templates.get(u) || await loadModel(u, { url: u }).catch(() => null));
+  if (!template) return null;
   const { MixamoBody } = await import('./character/retarget.js');
   const ap = player.appearance || {};
   char.mixamoBody = new MixamoBody(char, template, cloneFn, { keepHead: keepOwnHeads(), shadows, colors: { skin: ap.skin, jersey: ap.jersey, shorts: ap.jersey, shoes: ap.shoes } });
