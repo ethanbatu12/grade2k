@@ -29,6 +29,26 @@ const ORDER = ['hips', 'spine', 'chest', 'neck', 'head', 'clavL', 'upperL', 'for
 const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion();
 
+/**
+ * How much thicker each body part is than the Mixamo model, from the player's build:
+ * bulk (weight for their height) fills out the torso and legs, strength builds the arms, shoulders and chest.
+ * dims.bulk / dims.mus run about -0.5 (very light / weak) … 1 (very heavy / very strong).
+ */
+export function girth(g, d) {
+  const b = d?.bulk ?? 0, m = d?.mus ?? 0;
+  switch (g) {
+    case 'hips': return 1 + 0.38 * b + 0.04 * m;
+    case 'spine': return 1 + 0.45 * b + 0.08 * m;
+    case 'chest': return 1 + 0.28 * b + 0.18 * m;
+    case 'neck': return 1 + 0.16 * b + 0.14 * m;
+    case 'upperL': case 'upperR': return 1 + 0.22 * b + 0.32 * m;
+    case 'foreL': case 'foreR': return 1 + 0.1 * b + 0.22 * m;
+    case 'thighL': case 'thighR': return 1 + 0.32 * b + 0.12 * m;
+    case 'shinL': case 'shinR': return 1 + 0.12 * b + 0.08 * m;
+    default: return 1;
+  }
+}
+
 /** Does this model have a Mixamo-style skeleton we can drive? */
 export function isMixamoRig(model) {
   const names = new Set(); model.traverse(o => { if (o.isBone) names.add(norm(o.name)); });
@@ -98,7 +118,10 @@ export class MixamoBody {
       const qg = gb[g].getWorldQuaternion(new THREE.Quaternion());
       const qm = mb.getWorldQuaternion(new THREE.Quaternion());
       this.align[g] = qg.invert().multiply(qm);                  // offset: game rest → Mixamo rest
-      mb.matrixWorld.decompose(_p, _q, _s); this.scale[g] = _s.clone();
+      mb.matrixWorld.decompose(_p, _q, _s);
+      // weight and strength make the body thicker: scale each bone across (local X/Z), never along its length (Y)
+      const w = girth(g, char.dims);
+      this.scale[g] = _s.clone().multiply(new THREE.Vector3(w, 1, w));
     }
     // hide the game's own meshes (the skeleton keeps working); optionally keep the player's own head
     this.hidden = [];
