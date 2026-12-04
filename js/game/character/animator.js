@@ -72,7 +72,7 @@ export class CharacterAnimator {
     const pa = actor.action;
     let yawOff = 0;
     if (pa && (pa.type === 'dunk' || pa.type === 'layup')) {
-      const k = Math.min(1, pa.t / (pa.tApex || 0.4));
+      const k = Math.max(0, Math.min(1, (pa.t - (pa.gatherT || 0)) / (pa.tApex || 0.4)));
       const sm = k * k * (3 - 2 * k);
       if (pa.pkg === '360') yawOff = Math.PI * 2 * sm;
       if (pa.pkg === 'reverse') yawOff = Math.PI * Math.min(1, sm * 1.4);
@@ -207,9 +207,17 @@ export class CharacterAnimator {
       for (const s2 of ['L', 'R']) { T['upper' + s2] = [-2.9, 0, sideSign(s2) * 0.12]; T['fore' + s2] = [-0.1, 0, 0]; }
     }
     if (actor.stumble > 0) {
-      hipsY -= 0.12 * H;
-      T.spine[0] = -0.3; T.chest[0] = -0.1;
-      for (const s of ['L', 'R']) { T['upper' + s] = [-0.6 + 0.4 * Math.sin(this.time * 14), 0, sideSign(s) * 1.3]; T['fore' + s] = [-0.3, 0, 0]; }
+      const postered = !!actor.postered;
+      if (postered) {
+        // posterized: knocked flat onto his backside, arms thrown back, head turned away
+        hipsY -= 0.36 * H;
+        T.spine[0] = -0.75; T.chest[0] = -0.25; T.head[0] = 0.35;
+        for (const s of ['L', 'R']) { T['upper' + s] = [0.5, 0, sideSign(s) * 0.9]; T['fore' + s] = [-0.4, 0, 0]; }
+      } else {
+        hipsY -= 0.12 * H;
+        T.spine[0] = -0.3; T.chest[0] = -0.1;
+        for (const s of ['L', 'R']) { T['upper' + s] = [-0.6 + 0.4 * Math.sin(this.time * 14), 0, sideSign(s) * 1.3]; T['fore' + s] = [-0.3, 0, 0]; }
+      }
     }
     // defense: low, wide, hands active
     if (defend) {
@@ -250,6 +258,7 @@ export class CharacterAnimator {
     if (this.sinceLand < 0.3 && ground) hipsY -= 0.07 * H * (1 - this.sinceLand / 0.3);
 
     // actions
+    this.dunkPhase = null;
     let ikWant = { L: 0, R: 0 };
     let footMode = 'stride';
     if (hasBall && (!act || moving)) { ikWant[DH] = 1; }
@@ -284,7 +293,35 @@ export class CharacterAnimator {
         footMode = ground ? 'planted' : 'shotAir';
       } else if (type === 'layup' || type === 'dunk') {
         const oneHand = type === 'dunk' && ['tomahawk', 'windmill', 'reverse'].includes(act.pkg);
-        if (!act.released) { ikWant[SH] = 1; ikWant[OFF] = oneHand ? 0 : type === 'dunk' ? 1 : 0.6; if (oneHand) T['upper' + OFF] = [-1.0, 0, sideSign(OFF) * 0.9]; }
+        if (type === 'dunk') {
+          // ---- a real dunk: load → explode up with a knee drive → (great dunkers arch and cock it back) →
+          //      throw it down → hang on the rim → drop ----
+          const dq = act.dq ?? 0.5, ft = act.t - (act.gatherT || 0), k = Math.max(0, Math.min(1, ft / (act.tApex || 0.4)));
+          const hangLeft = act.released && act.hang ? act.hang - (act.t - (act.relT ?? act.t)) : -1;
+          this.dunkPhase = ft < 0 ? 'load' : !act.released ? 'rise' : hangLeft > 0 ? 'hang' : 'drop';
+          if (this.dunkPhase === 'load') {
+            hipsY -= (0.1 + 0.05 * dq) * H; T.spine[0] = 0.35; T.chest[0] = 0.1; T.head[0] = -0.15;
+            ikWant[SH] = 1; ikWant[OFF] = 1;                       // two hands on the ball at the chest
+          } else if (this.dunkPhase === 'rise') {
+            ikWant[SH] = 1; ikWant[OFF] = oneHand ? 0 : 1;
+            if (oneHand) T['upper' + OFF] = [-1.1 + 0.4 * k, 0, sideSign(OFF) * 0.9];   // free arm out for balance
+            // body: drive up, then arch back at the top (more for great dunkers), chin up to the rim
+            const top = k > 0.45 ? (k - 0.45) / 0.55 : 0;
+            T.spine[0] = 0.18 - (0.18 + 0.32 * dq) * top; T.chest[0] = 0.05 - 0.15 * dq * top;
+            T.head[0] = -0.3 - 0.1 * dq;
+          } else if (this.dunkPhase === 'hang') {
+            // hanging on the rim: arms up holding it, body hanging straight, legs swinging a little
+            ikWant[SH] = 1; ikWant[OFF] = oneHand && dq < 0.5 ? 0 : 1;
+            if (!ikWant[OFF]) { T['upper' + OFF] = [-0.6, 0, sideSign(OFF) * 0.7]; T['fore' + OFF] = [-0.9, 0, 0]; }
+            T.spine[0] = 0.06; T.chest[0] = -0.05; T.head[0] = 0.1;
+          } else {
+            // let go: arms come down, ready to land
+            T['upper' + SH] = [-1.9, 0, -sideSign(SH) * 0.3]; T['fore' + SH] = [-0.4, 0, 0];
+            T['upper' + OFF] = [-1.6, 0, sideSign(OFF) * 0.45]; T['fore' + OFF] = [-0.5, 0, 0];
+            T.spine[0] = 0.12; T.head[0] = -0.05;
+          }
+          footMode = this.dunkPhase === 'load' ? 'planted' : ground ? 'planted' : this.dunkPhase === 'rise' ? 'dunkRise' : this.dunkPhase === 'hang' ? 'dunkHang' : 'dunk';
+        } else if (!act.released) { ikWant[SH] = 1; ikWant[OFF] = 0.6; }
         else {
           T['upper' + SH] = [type === 'dunk' ? -2.95 : -2.7, 0, -sideSign(SH) * 0.1];
           T['fore' + SH] = [-0.1, 0, 0];
@@ -292,9 +329,7 @@ export class CharacterAnimator {
           T['upper' + OFF] = type === 'dunk' ? [-1.2, 0, sideSign(OFF) * 0.6] : [-1.4, 0, sideSign(OFF) * 0.3];
           T['fore' + OFF] = [-0.8, 0, 0];
         }
-        T.spine[0] = type === 'dunk' ? -0.05 : 0.02;
-        T.head[0] = -0.25;
-        footMode = ground ? 'planted' : type;
+        if (type !== 'dunk') { T.spine[0] = 0.02; T.head[0] = -0.25; footMode = ground ? 'planted' : type; }
       }
     }
     // keep the head level and looking ahead
@@ -349,6 +384,17 @@ export class CharacterAnimator {
         z = footMode === 'layup' && s !== SH ? 0.16 * H : footMode === 'dunk' ? -0.05 * H : 0.02 * H;
         if (footMode === 'layup' && s === SH) z = -0.08 * H;
         x = side * 0.085 * H;
+        const dq = act?.dq ?? 0.5;
+        if (footMode === 'dunkRise') {
+          // knee drive: the lead (non-shooting-side) knee comes up hard, the takeoff leg trails behind
+          const lead = s === OFF;
+          y = hipLocalY - legLen * (lead ? 0.5 - 0.08 * dq : 0.82);
+          z = lead ? (0.13 + 0.05 * dq) * H : -(0.12 + 0.1 * dq) * H;
+        } else if (footMode === 'dunkHang') {
+          // hanging from the rim: legs below, knees soft, a little swing
+          const sw = Math.sin(this.time * 7) * 0.04 * H * (0.5 + dq);
+          y = hipLocalY - legLen * 0.9; z = (s === SH ? 0.02 : 0.05) * H + sw; x = side * 0.07 * H;
+        }
       }
       return new THREE.Vector3(x, y, z);
     };
@@ -381,6 +427,21 @@ export class CharacterAnimator {
         if (w < 0.01) continue;
         let target;
         const shooting = act && !act.released && (act.type === 'jumpshot' || act.type === 'freethrow');
+        if (this.dunkPhase === 'hang' && act?.type === 'dunk' && act.hx != null) {
+          // grab the front of the rim: hands a shoulder-width apart on the near side
+          const hx = act.hx, hz = act.hz, rimY = 3.048;
+          const tx = actor.pos.x - hx, tz = actor.pos.z - hz, tl = Math.hypot(tx, tz) || 1;
+          const front = new THREE.Vector3(hx + tx / tl * 0.21, rimY - 0.02, hz + tz / tl * 0.21);
+          const across = new THREE.Vector3(-tz / tl, 0, tx / tl);
+          const target = front.clone().addScaledVector(across, (s === 'L' ? 1 : -1) * 0.13 * (act.pkg === 'twohand' ? 1 : 0.8));
+          const up = b['upper' + s], fo = b['fore' + s], ha = b['hand' + s];
+          up.getWorldPosition(t5);
+          const fkU = up.quaternion.clone(), fkF = fo.quaternion.clone();
+          twoBone(up, fo, ha, target, t5.clone().addScaledVector(fwd, -0.3).add(new THREE.Vector3(0, -0.4, 0)));
+          up.quaternion.copy(fkU.slerp(up.quaternion, w)); fo.quaternion.copy(fkF.slerp(fo.quaternion, w));
+          up.updateMatrixWorld(true);
+          continue;
+        }
         const fq = shooting ? (this.formQ ?? 0.5) : 0.5;
         if (act && !act.released && act.type !== 'move') {
           if (s === SH) target = bp.clone().addScaledVector(fwd, -R * 0.8).add(new THREE.Vector3(0, -R * 0.55, 0));

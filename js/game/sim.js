@@ -170,6 +170,7 @@ export class GameSim {
   _stepActor(a, cmd, dt) {
     const prof = a.prof;
     // ankles broken: can't do anything for a moment
+    a.postered = this.time < (a.posterUntil || 0);
     if (a.stumble > 0) { a.stumble = Math.max(0, a.stumble - dt); cmd = EMPTY_COMMAND(); a.vel.x *= Math.max(0, 1 - 6 * dt); a.vel.z *= Math.max(0, 1 - 6 * dt); }
     a.moveCd = Math.max(0, a.moveCd - dt);
     const hoop = this.targetHoop(a);
@@ -357,7 +358,9 @@ export class GameSim {
     a.facing += locked ? dy : dy * Math.min(1, dt * (a.action ? 14 : a.posting ? 8 : 10));
 
     // integrate
-    if (!a.onGround) a.vel.y -= GRAVITY * dt;
+    const hanging = this.time < (a.hangUntil || 0);
+    if (hanging) { a.vel.x = 0; a.vel.y = 0; a.vel.z = 0; }
+    else if (!a.onGround) a.vel.y -= GRAVITY * dt;
     a.pos.x += a.vel.x * dt; a.pos.y += a.vel.y * dt; a.pos.z += a.vel.z * dt;
     if (a.pos.y <= 0 && !a.onGround) {
       a.pos.y = 0; a.vel.y = 0; a.onGround = true; a.landT = this.time;
@@ -443,24 +446,33 @@ export class GameSim {
     if (kind === 'layup' && pkg.id === 'floater' && !floater) pkg = LAYUP_PACKAGES[0]; // too close for a floater
     let stopAt = kind === 'dunk' ? 0.55 : pkg.id === 'reverse' ? 0.35 : 0.9;
     if (floater) stopAt = Math.max(1.6, d - 0.7);
-    const travel = Math.max(0, d - stopAt);
+    // dunk quality (dunk rating + vertical): great dunkers load up quicker, rise higher over the rim and hang longer
+    const at = a.data.attributes || {};
+    const dq = kind === 'dunk' ? Math.max(0, Math.min(1, (((speed > 2 ? at.drivingDunk : at.standingDunk) ?? 60) * 0.6 + (at.vertical ?? 60) * 0.4 - 55) / 40)) : 0;
+    // dunks start with a gather step on the floor (load up), then explode up
+    const gatherT = kind === 'dunk' ? 0.17 - 0.05 * dq : 0;
+    const gv = Math.min(speed, 4.2);
+    const travel = Math.max(0, d - stopAt - gv * gatherT);
     let jump = kind === 'dunk'
-      ? Math.min(prof.maxJump + 0.1, Math.max(0.35, HOOP.rimY + 0.2 - prof.reach))
+      ? Math.min(prof.maxJump + 0.1 + 0.12 * dq, Math.max(0.35, HOOP.rimY + 0.2 + 0.28 * dq - prof.reach))
       : floater ? Math.min(prof.maxJump * 0.6, 0.35) : Math.min(prof.maxJump * 0.8, 0.6);
     const vy = Math.sqrt(2 * GRAVITY * jump);
     const tApex = vy / GRAVITY;
-    a.vel.x = fx * travel / tApex; a.vel.z = fz * travel / tApex; a.vel.y = vy;
+    const launchV = { x: fx * travel / tApex, y: vy, z: fz * travel / tApex };
+    if (gatherT > 0) { a.vel.x = fx * gv; a.vel.z = fz * gv; a.vel.y = 0; }
+    else { a.vel.x = launchV.x; a.vel.z = launchV.z; a.vel.y = vy; }
     if (pkg.id === 'euro') { // euro step: swing out to the side away from the nearest defender
       const o = this.actors.find(x => x.team !== a.team);
       const sx = -fz, sz = fx;
       const side = o ? (((o.pos.x - a.pos.x) * sx + (o.pos.z - a.pos.z) * sz) > 0 ? -1 : 1) : 1;
       a.vel.x += sx * side * 0.5 / tApex; a.vel.z += sz * side * 0.5 / tApex;
     }
-    a.onGround = false;
+    a.onGround = gatherT > 0;
     a.ftMode = false;
     const cov = this.coverage(a) * (pkg.coverMult ?? 1);
     const chance = Math.max(0.05, Math.min(0.99, baseChance(a.data, floater ? 'close' : kind, d, speed, cov) + (pkg.chance || 0)));
-    a.action = { type: kind, t: 0, tApex: floater ? tApex * 0.85 : tApex, hoop, kind, released: false, value: 2, chance, moveSpeed: speed, startBall: { ...this.ball.pos }, pkg: pkg.id, pkgName: pkg.name, floater, blockMult: pkg.blockMult ?? 1, startHand: a.dribbleHand };
+    a.action = { type: kind, t: 0, tApex: floater ? tApex * 0.85 : tApex, hoop, kind, released: false, value: 2, chance, moveSpeed: speed, startBall: { ...this.ball.pos }, pkg: pkg.id, pkgName: pkg.name, floater, blockMult: pkg.blockMult ?? 1, startHand: a.dribbleHand,
+      dq, gatherT, launchV, launched: gatherT <= 0, hx: hoop.x, hz: hoop.z };
     this.emit('finishStart', { actorId: a.id, kind, pkg: pkg.id });
   }
 
@@ -551,8 +563,14 @@ export class GameSim {
       if (!act.released && (shootReleased || act.fill >= 1.25)) this._releaseJumper(a, act.fill);
       if (act.released && a.onGround && act.t > 0.3) a.action = null;
     } else {
+      // dunk gather step: stay on the floor, then explode up
+      if (!act.launched) {
+        if (act.t < act.gatherT) return;
+        a.vel = { ...act.launchV }; a.onGround = false; act.launched = true;
+        this.emit('takeoff', { actorId: a.id, dq: act.dq });
+      }
       // layup / dunk: release at the top of the jump
-      if (!act.released && act.t >= act.tApex) this._releaseFinish(a);
+      if (!act.released && act.t - (act.gatherT || 0) >= act.tApex) this._releaseFinish(a);
       if (act.t > 2.5) a.action = null; // safety
     }
   }
@@ -598,9 +616,35 @@ export class GameSim {
       vel = solveApex(from, to, HOOP.rimY + (act.floater ? 1.1 : 0.5)); // soft kiss over the front rim (floaters arc high)
     }
     this._launch(a, from, vel, { kind: act.type, value: 2, hoopSide: h.side, green: false, pkg: act.pkg });
-    act.released = true;
+    act.released = true; act.relT = act.t;
     a.stats.fga++;
-    this._checkBlock(a, from, h, (act.type === 'dunk' ? 0.55 : 0.9) * act.blockMult);
+    this._checkBlock(a, from, h, (act.type === 'dunk' ? 0.55 * (1.25 - 0.5 * (act.dq || 0)) : 0.9) * act.blockMult);
+    const stillMine = this.ball.shot && this.ball.shot.by === a.id;
+    if (act.type === 'dunk' && make && stillMine) {
+      // hang on the rim for a beat (longer for great dunkers), then drop
+      act.hang = 0.16 + 0.42 * (act.dq || 0);
+      a.hangUntil = this.time + act.hang;
+      a.vel = { x: 0, y: 0, z: 0 };
+      // POSTER: a defender right there trying to stop it gets put on a poster (and on the floor)
+      let victim = null, vd = 1.35;
+      for (const o of this.actors) {
+        if (o.team === a.team || o.stumble > 0) continue;
+        const dx = o.pos.x - a.pos.x, dz = o.pos.z - a.pos.z, dd = Math.hypot(dx, dz);
+        const contesting = !o.onGround || o.defending || dd < 0.9;
+        if (dd < vd && contesting) { vd = dd; victim = o; }
+      }
+      // a great dunker puts anyone on a poster; a weak one only gets it over a strong, bouncy big now and then
+      const va = victim?.data.attributes || {};
+      const posterChance = victim ? Math.max(0.1, Math.min(0.97, 0.3 + 0.65 * (act.dq || 0) - ((va.strength ?? 60) + (va.vertical ?? 60) - 120) / 220)) : 0;
+      if (victim && this.rng() < posterChance) {
+        const dx = victim.pos.x - h.x, dz = victim.pos.z - h.z, dl = Math.hypot(dx, dz) || 1;
+        victim.stumble = 0.9 + 0.7 * (act.dq || 0);
+        victim.posterUntil = this.time + victim.stumble;
+        victim.vel.x = dx / dl * 2.6; victim.vel.z = dz / dl * 2.6;
+        a.stats.posters = (a.stats.posters || 0) + 1;
+        this.emit('poster', { actorId: a.id, victim: victim.id, dq: act.dq });
+      }
+    }
     this.emit('shot', { actorId: a.id, kind: act.type, value: 2, grade: act.pkgName || (act.type === 'dunk' ? 'Dunk' : 'Layup'), pkg: act.pkg, green: false, chance: act.chance });
   }
 
@@ -656,7 +700,7 @@ export class GameSim {
       if (act.type === 'move') return this._moveBallPos(a, act);
       if (act.type === 'pumpfake') { const H = a.prof.heightM, k = Math.sin(Math.min(1, act.t / act.dur) * Math.PI); return { x: a.pos.x + Math.sin(a.facing) * 0.25, y: a.pos.y + H * (0.68 + 0.22 * k), z: a.pos.z + Math.cos(a.facing) * 0.25 }; }
       // layup/dunk: carry from chest to full extension (packages take their own route)
-      const k = Math.min(1, act.t / act.tApex);
+      const k = Math.max(0, Math.min(1, (act.t - (act.gatherT || 0)) / act.tApex));
       const ext = this._handPos(a);
       const H = a.prof.heightM, fx = Math.sin(a.facing), fz = Math.cos(a.facing);
       const chest = { x: a.pos.x + fx * 0.3, y: a.pos.y + H * 0.7, z: a.pos.z + fz * 0.3 };
@@ -668,6 +712,10 @@ export class GameSim {
       const tail = Math.max(0, (k - 0.82) / 0.18); // last bit always lands on the release point
       if (act.pkg === 'windmill') return blend(around(Math.PI * 0.8 + (Math.PI * 1.3 + 0.35) * Math.min(1, k / 0.82)), ext, tail);
       if (act.pkg === 'tomahawk') { const phi = k < 0.6 ? 0.5 - 1.3 * (k / 0.6) : -0.8 + 1.2 * ((k - 0.6) / 0.4); return blend(around(phi), ext, tail); }
+      if ((act.pkg === 'twohand' || !act.pkg) && act.type === 'dunk' && (act.dq || 0) > 0.25) {
+        const cock = Math.sin(Math.max(0, Math.min(1, (k - 0.35) / 0.55)) * Math.PI) * (act.dq || 0);
+        return { x: lin.x - fx * cock * 0.42, y: lin.y + cock * 0.22, z: lin.z - fz * cock * 0.42 };
+      }
       if (act.pkg === 'btl') { const dip = Math.sin(Math.min(1, k / 0.7) * Math.PI); return { x: lin.x - fx * dip * 0.25, y: lin.y - dip * H * 0.4, z: lin.z - fz * dip * 0.25 }; }
       return lin;
     }
@@ -940,7 +988,10 @@ export class GameSim {
         o.vel.x *= 0.15; o.vel.z *= 0.15;
         this.emit('screened', { actorId: s.id, victim: o.id });
       }
-      const wa = mb / (ma + mb), wb = ma / (ma + mb);
+      let wa = mb / (ma + mb), wb = ma / (ma + mb);
+      // a player in the air on a dunk / layup isn't knocked off his path: he goes through (the defender gets moved)
+      const flying = (x) => x.action && (x.action.type === 'dunk' || x.action.type === 'layup') && (!x.onGround || x.action.launched === false);
+      if (flying(a) && !flying(b)) { wa = 0; wb = 1; } else if (flying(b) && !flying(a)) { wa = 1; wb = 0; }
       a.pos.x -= nx * push * wa; a.pos.z -= nz * push * wa;
       b.pos.x += nx * push * wb; b.pos.z += nz * push * wb;
       // 1v1: getting bumped by the defender never shoves the ball handler out of bounds (that'd be a foul)
@@ -951,8 +1002,8 @@ export class GameSim {
       }
       // kill the velocity going into each other
       const va = a.vel.x * nx + a.vel.z * nz, vb = b.vel.x * nx + b.vel.z * nz;
-      if (va > 0) { a.vel.x -= nx * va * 0.8; a.vel.z -= nz * va * 0.8; }
-      if (vb < 0) { b.vel.x -= nx * vb * 0.8; b.vel.z -= nz * vb * 0.8; }
+      if (va > 0 && !flying(a)) { a.vel.x -= nx * va * 0.8; a.vel.z -= nz * va * 0.8; }
+      if (vb < 0 && !flying(b)) { b.vel.x -= nx * vb * 0.8; b.vel.z -= nz * vb * 0.8; }
     }
   }
 
@@ -1154,10 +1205,10 @@ export class GameSim {
   netState(withStats = true) {
     const r = (v) => Math.round(v * 1000) / 1000;
     const act = (x) => x && { type: x.type, t: r(x.t), dur: x.dur, move: x.move, kind: x.kind, released: x.released, startHand: x.startHand, switched: x.switched,
-      spinDir: x.spinDir, euroSide: x.euroSide, pkg: x.pkg, tApex: x.tApex, fill: x.fill != null ? r(x.fill) : undefined, meter: x.meter, startFacing: x.startFacing };
+      spinDir: x.spinDir, euroSide: x.euroSide, pkg: x.pkg, tApex: x.tApex, dq: x.dq, gatherT: x.gatherT, hang: x.hang, relT: x.relT, hx: x.hx, hz: x.hz, fill: x.fill != null ? r(x.fill) : undefined, meter: x.meter, startFacing: x.startFacing };
     return {
       t: r(this.time),
-      a: this.actors.map(x => [r(x.pos.x), r(x.pos.y), r(x.pos.z), r(x.vel.x), r(x.vel.y), r(x.vel.z), r(x.facing), (x.hasBall ? 1 : 0) | (x.onGround ? 2 : 0) | (x.defending ? 4 : 0) | (x.posting ? 8 : 0) | (x.held ? 16 : 0),
+      a: this.actors.map(x => [r(x.pos.x), r(x.pos.y), r(x.pos.z), r(x.vel.x), r(x.vel.y), r(x.vel.z), r(x.facing), (x.hasBall ? 1 : 0) | (x.onGround ? 2 : 0) | (x.defending ? 4 : 0) | (x.posting ? 8 : 0) | (x.held ? 16 : 0) | (this.time < (x.posterUntil || 0) ? 32 : 0),
         r(x.stumble || 0), r(x.reachT || 0), x.dribbleHand, r(x.dribblePhase), r(x.energy), act(x.action), withStats ? x.stats : 0]),
       b: [r(this.ball.pos.x), r(this.ball.pos.y), r(this.ball.pos.z), r(this.ball.rot.x), r(this.ball.rot.z), this.ball.heldBy, r(this.ball.vel.x), r(this.ball.vel.y), r(this.ball.vel.z)],
     };
@@ -1168,7 +1219,7 @@ export class GameSim {
     st.a.forEach((v, i) => {
       const x = this.actors[i]; if (!x) return;
       x.pos = { x: v[0], y: v[1], z: v[2] }; x.vel = { x: v[3], y: v[4], z: v[5] }; x.facing = v[6];
-      x.hasBall = !!(v[7] & 1); x.onGround = !!(v[7] & 2); x.defending = !!(v[7] & 4); x.posting = !!(v[7] & 8); x.held = !!(v[7] & 16);
+      x.hasBall = !!(v[7] & 1); x.onGround = !!(v[7] & 2); x.defending = !!(v[7] & 4); x.posting = !!(v[7] & 8); x.held = !!(v[7] & 16); x.postered = !!(v[7] & 32);
       x.stumble = v[8]; x.reachT = v[9]; x.dribbleHand = v[10]; x.dribblePhase = v[11]; x.energy = v[12]; x.action = v[13] || null; if (v[14]) x.stats = v[14];
     });
     const b = this.ball;

@@ -14,6 +14,7 @@ export const GENERIC = {
   steal: ['{name} picks his pocket!', 'Stolen by {name}!', '{name} jumps the passing lane!', 'Quick hands from {name}!', 'Turnover, and {name} takes it away.'],
   ankles: ['OH! {name} broke his ankles!', 'Somebody check on that defender! {name} with the move!', '{name} just sent him to the floor!', 'Ankles gone! {name} is cooking!', 'That is DISRESPECTFUL by {name}!'],
   assist: ['Beautiful dime from {passer}.', 'Great look by {passer}, {name} finishes.', '{passer} finds {name}. What a pass.', 'Unselfish play by {passer}.'],
+  poster: ['OH MY! {name} JUST PUT {victim} ON A POSTER!', 'POSTERIZED! {name} dunks all over {victim}!', '{name} TAKES OFF... AND {victim} IS ON THE FLOOR! WHAT A SLAM!', 'Somebody frame that one! {name} on {victim}!', '{victim} wanted no part of that! {name} with the poster!'],
   screen: ['Great screen by {name}.', '{name} sets the pick, and he\'s free!', 'Brick wall screen from {name}.', '{name} with the screen, nobody\'s getting through that.'],
   miss: ['No good.', 'Off the mark.', 'Rims out.', 'Just short.', 'Won\'t go.'],
   coldStreak: ['{name} can\'t buy a bucket right now.', 'That\'s {n} straight misses for {name}. The rim is not his friend tonight.', '{name} might want to check his shoes, because those shots are going everywhere.', '{name} is ice cold. Somebody get him a heater.'],

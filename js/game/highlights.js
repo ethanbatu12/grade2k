@@ -5,7 +5,7 @@
 const PRE = 4.5, POST = 2.2, FPS = 15, KEEP = 9;
 
 export const HL_LABEL = {
-  dunk: 'Dunk', ankles: 'Ankle breaker', block: 'Block', steal: 'Steal', three: 'Three', deep: 'Deep three',
+  dunk: 'Dunk', poster: 'Poster', ankles: 'Ankle breaker', block: 'Block', steal: 'Steal', three: 'Three', deep: 'Deep three',
   pass: 'Dime', winner: 'Game winner', buzzer: 'Buzzer beater', run: 'Scoring run', and1: 'And one',
 };
 
@@ -54,6 +54,7 @@ export class HighlightRecorder {
           break;
         }
         case 'ankles': add('ankles', 7); break;
+        case 'poster': add('poster', 9, ev.actorId, { victimId: ev.victim }); break;
         case 'block': add('block', 5); break;
         case 'steal': add('steal', ev.intercept ? 2.5 : 3); break;
         case 'foul': break;
@@ -102,6 +103,7 @@ export function describe(clip, nameOf) {
   const n = nameOf(clip.actorId) || 'Someone';
   switch (clip.kind) {
     case 'dunk': return `${n} throws it down`;
+    case 'poster': return `${n} posterizes ${nameOf(clip.victimId) || 'his defender'}`;
     case 'ankles': return `${n} breaks his defender's ankles`;
     case 'block': return `${n} with the rejection`;
     case 'steal': return `${n} takes it away`;

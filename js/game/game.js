@@ -314,6 +314,7 @@ export async function startGame(app, playerId) {
       if (!mine) {
         if (ev.type === 'score') { hud.callout(`${displayName(opp)} scores +${ev.value}${ev.pkg && ev.kind === 'dunk' ? ' — ' + (DUNK_PACKAGES.find(p => p.id === ev.pkg)?.name || '') : ''}`, 'bad'); sfx.play('score'); }
         else if (ev.type === 'ankles' && ev.victim === actor.id) { hud.callout('They broke your ankles!', 'bad'); }
+        else if (ev.type === 'poster' && ev.victim === actor.id) { hud.callout('You got posterized!', 'bad'); sfx.play('dunk'); }
         else if (ev.type === 'dribbleMove') sfx.play('dribble');
         else if (ev.type === 'dunk') sfx.play('dunk');
         else if (['dribble', 'land'].includes(ev.type)) sfx.play(ev.type, ev);
@@ -364,6 +365,7 @@ export async function startGame(app, playerId) {
           break;
         }
         case 'dunk': sfx.play('dunk'); break;
+        case 'poster': hud.feedback('POSTERIZED!', 'Put him on a poster', 'green dark', 1600); sfx.play('green'); break;
         case 'rim': case 'board': case 'floor': case 'dribble': case 'land': sfx.play(ev.type, ev); break;
         case 'pad': sfx.play('floor', ev); break;
       }

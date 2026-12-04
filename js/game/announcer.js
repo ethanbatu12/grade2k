@@ -161,7 +161,7 @@ export class Announcer {
           if (ev.kind === 'ft') break;
           const pa = this.pendingAssist && this.pendingAssist.to === ev.actorId && performance.now() - this.pendingAssist.at < 1500 ? this.who(this.pendingAssist.passer) : null;
           this.pendingAssist = null;
-          if (ev.kind === 'dunk') this.say(this._line('dunk', p), P.high, 1.8);
+          if (ev.kind === 'dunk') { if (performance.now() - (this.posterSaid || 0) > 1500) this.say(this._line('dunk', p), P.high, 1.8); }
           else if (ev.value === 3 && (ev.dist || 0) > 9.2) this.say(this._line('deep', p), P.high, 1.9);
           else if (ev.value === 3) this.say(this._line('three', p), P.mid, 1.5);
           else if (pa && Math.random() < 0.6) this.say(this._line('assist', pa, { passer: this.nameOf(pa), name: this.nameOf(p) }) || this._line('assist', p, { passer: this.nameOf(pa) }), P.mid, 1.3);
@@ -189,6 +189,7 @@ export class Announcer {
         case 'block': this._runReset(); this.say(this._line('block', p), P.high, 1.8); break;
         case 'steal': if (Math.random() < (ev.intercept ? 0.35 : 0.5)) this.say(this._line('steal', p), P.low + 0.5, 1.5); break;
         case 'ankles': this.say(this._line('ankles', p), P.high, 2); break;
+        case 'poster': { const v = this.who(ev.victim); this.say(this._fill(this._pick(GENERIC.poster), { name: this.nameOf(p), victim: this.nameOf(v) }), P.huge, 2.3); this.posterSaid = performance.now(); break; }
         case 'screened': if (Math.random() < 0.3) this.say(this._line('screen', p), P.low + 0.5, 1.3); break;
         case 'foul': if (ev.kind === 'shooting' && Math.random() < 0.4) this.say(`Foul on the shot. ${this.nameOf(this.who(ev.on))} heads to the line.`, P.low, 1); break;
       }

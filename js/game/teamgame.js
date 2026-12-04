@@ -26,7 +26,7 @@ import { prepareMixamoBody, attachMixamoBody } from './mixamo.js';
 const CAM_DIST = { close: 3.8, default: 5.4, far: 7.6 };
 export const TEAM_COLORS = [{ jersey: '#1d4ed8', jerseyAccent: '#ffffff' }, { jersey: '#dc2626', jerseyAccent: '#111827' }];
 const SNAP_HZ = { '1v1': 20, '2v2': 15, '3v3': 12, '5v5': 10 };
-const NET_EVENTS = new Set(['screened', 'screenFought', 'screenSet', 'shot', 'score', 'miss', 'block', 'steal', 'stealMiss', 'pass', 'catch', 'assist', 'ankles', 'violation', 'foul', 'bite', 'pumpfake', 'swish', 'rim', 'board', 'dunk', 'euroBeat', 'fumble', 'dribbleMove', 'pickup']);
+const NET_EVENTS = new Set(['poster', 'screened', 'screenFought', 'screenSet', 'shot', 'score', 'miss', 'block', 'steal', 'stealMiss', 'pass', 'catch', 'assist', 'ankles', 'violation', 'foul', 'bite', 'pumpfake', 'swish', 'rim', 'board', 'dunk', 'euroBeat', 'fumble', 'dribbleMove', 'pickup']);
 
 /**
  * @param opts { mode, roster:[{slot, team, kind:'human'|'cpu', cid, name, userId, playerId, build}], mySlot,
@@ -373,6 +373,7 @@ export async function startTeamGame(app, opts) {
         case 'swish': { const net2 = nets[ev.hoopSide > 0 ? 1 : 0]; net2.userData.swish = 1; net2.userData.dirty = true; sfx.play('swish'); break; }
         case 'rim': case 'board': sfx.play(ev.type, ev); break;
         case 'dunk': sfx.play('dunk'); break;
+        case 'poster': sfx.play('dunk'); if (mine) hud.feedback('POSTERIZED!', `on ${actorName(ev.victim)}`, 'green dark', 1600); else if (ev.victim === myId) hud.callout('You got posterized!', 'bad'); else hud.callout(`${actorName(ev.actorId)} posterized ${actorName(ev.victim)}!`, sim.actors.find(a => a.id === ev.actorId)?.team === me().team ? 'good' : 'bad'); break;
         case 'pass': sfx.play('dribble'); break;
         case 'assist': if (mine) hud.callout('Assist!', 'good'); break;
         case 'violation': hud.callout(`${actorName(ev.actorId)}: ${ev.kind === 'travel' ? 'traveling' : 'double dribble'}`, mine ? 'bad' : 'info'); break;
