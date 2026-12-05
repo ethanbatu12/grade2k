@@ -243,6 +243,10 @@ export class GameSim {
         else this._startJumper(a, hoop);
       } else if (cmd.move && a.moveCd <= 0 && MOVES[cmd.move] && !MOVES[cmd.move].post) {
         this._startMove(a, cmd.move, cmd, hoop);
+      } else if (a.queuedShot && this.time < a.queuedShot && cmd.shoot && !a.ftMode) {
+        a.queuedShot = 0; a.queuedMove = null;
+        const opt = this.autoFinish(a, cmd.human ? 'dunk' : null);
+        if (opt) this._startFinish(a, opt.kind, hoop); else this._startJumper(a, hoop);
       } else if (a.queuedMove && this.time < a.queuedMove.until && a.moveCd <= 0) {
         // a move pressed during the last one: go straight into it (combos)
         const q = a.queuedMove; a.queuedMove = null;
@@ -251,7 +255,11 @@ export class GameSim {
     }
     // pressed a dribble move while still in one (or right after): remember it for a moment so it chains in
     if (cmd.move && a.hasBall && MOVES[cmd.move] && !MOVES[cmd.move].post && ((a.action?.type === 'move' && a.action.t > 0) || (!a.action && a.moveCd > 0)))
-      a.queuedMove = { move: cmd.move, mx: cmd.moveX, mz: cmd.moveZ, until: this.time + 0.45 };
+      a.queuedMove = { move: cmd.move, mx: cmd.moveX, mz: cmd.moveZ, until: this.time + (a.action?.type === 'move' ? Math.max(0, a.action.dur - a.action.t) : 0) + 0.35 };
+    // shoot pressed during a dribble move (a step-back, a cross into a pull-up…): rise up the moment the move lets you
+    if (shootPressed && a.hasBall && a.action?.type === 'move' && !MOVES[a.action.move]?.post)
+      a.queuedShot = this.time + Math.max(0, a.action.dur - a.action.t) + 0.35;
+    if (!a.hasBall || !cmd.shoot) a.queuedShot = 0;
     if (!a.hasBall) a.queuedMove = null;
     // ---- set a screen: V (spin) without the ball — plant your feet and wall off a defender ----
     if (!a.hasBall && cmd.move === 'spin' && !a.action && a.onGround && !a.defending && !(a.stumble > 0)) {
@@ -321,7 +329,7 @@ export class GameSim {
       }
     }
     a.contained = contain < 1;
-    const top = a.held && a.hasBall ? 1.4 : a.posting ? RUN_SPEED * (0.36 + 0.12 * prof.post) * tired
+    const top = a.held && a.hasBall ? 1.4 : a.posting ? RUN_SPEED * (0.22 + 0.1 * prof.post) * tired
       : RUN_SPEED * rate * tired * contain * (this.time < (a.screenedUntil || 0) ? 0.3 : 1) * (this.time < (a.beatUntil || 0) ? 0.3 : 1);
 
     if (a.action && (a.action.type === 'layup' || a.action.type === 'dunk' || a.action.type === 'move')) {
@@ -350,8 +358,13 @@ export class GameSim {
         const offP = ((a.data.weightLb || 190) / 230) * 0.35 + (at.strength / 100) * 0.45 + a.prof.post * 0.2;
         const defP = ((o.data.weightLb || 190) / 230) * 0.35 + (od.strength / 100) * 0.45 + (od.interiorDefense / 100) * 0.2 + (o.defending ? 0.06 : 0);
         const f = Math.max(0.05, Math.min(1, 0.5 + (offP - defP) * 2.4));
-        a.vel.x -= ux * push * (1 - f); a.vel.z -= uz * push * (1 - f);
-        o.pos.x += ux * push * f * dt; o.pos.z += uz * push * f * dt; // he gets moved back
+        // a slow grind, one shoulder bump at a time: a much bigger / stronger player gains ~0.7 m a second,
+        // an even matchup ~0.25, a small guy on a big defender barely moves him
+        const bump = 0.55 + 0.9 * Math.max(0, Math.sin(this.time * 6.5));
+        const pace = (0.1 + 0.6 * f * f) * bump;
+        const along = Math.min(push, pace);
+        a.vel.x += ux * (along - push); a.vel.z += uz * (along - push);
+        o.pos.x += ux * along * dt; o.pos.z += uz * along * dt;       // he gets moved back with you
         a.postGain = f;
       }
     }
@@ -557,7 +570,9 @@ export class GameSim {
       if (act.move === 'stepback') a.facing = Math.atan2(hoop.x - a.pos.x, hoop.z - a.pos.z);
       if (!act.switched && k >= 0.5 && MOVES[act.move].switchHand) { a.dribbleHand *= -1; act.switched = true; }
       // combo: the next move is already pressed — cut this one's follow-through and flow straight into it
-      const comboNow = k >= 0.72 && a.queuedMove && this.time < a.queuedMove.until && !MOVES[act.move].post && act.move !== 'stepback';
+      const comboNow = !MOVES[act.move].post && (
+        (k >= 0.62 && a.queuedMove && this.time < a.queuedMove.until && act.move !== 'stepback') ||
+        (a.queuedShot && this.time < a.queuedShot && k >= (act.move === 'stepback' ? 0.68 : 0.55)));
       if (k >= 1 || comboNow) {
         // hand the ball back to the normal dribble without a pop: start the next bounce from where the move left it
         if (a.hasBall && !MOVES[act.move].post) {
@@ -567,7 +582,7 @@ export class GameSim {
         a.action = null; a.lastMoveEnd = this.time;
         // cooldown: two moves flow straight into each other; past that, chaining gets slower (no spamming) —
         // better handlers recover sooner
-        a.moveCd = (a.chain || 0) < 2 ? 0 : act.cd;
+        a.moveCd = (a.chain || 0) < 3 ? 0 : act.cd * 0.6;
         a.chainUntil = this.time + Math.max(a.moveCd, 0.1) + 0.45;
         if (act.move === 'stepback') a.stepbackUntil = this.time + 0.9;
       }
@@ -847,7 +862,7 @@ export class GameSim {
       ? (2.4 + at.strength * 0.014 + at.acceleration * 0.006) * M.burst * (0.8 + 0.35 * h)
       : (2.9 + at.speedWithBall * 0.018 + at.acceleration * 0.012) * M.burst * (0.82 + 0.28 * h + 0.08 * q);
     const dur = M.dur * (1.28 - 0.48 * h);
-    const cd = Math.min(1.4, M.cd * (1.45 - 0.8 * h) + Math.max(0, chain - 1) * 0.15);
+    const cd = Math.min(1.4, M.cd * (1.45 - 0.8 * h) + Math.max(0, chain - 2) * 0.12);
     a.action = { type: 'move', move: type, t: 0, dur, bx, bz, speed, cd, sloppy: 1 - h, skill: h, euroSide: a.dribbleHand > 0 ? 1 : -1, startFacing: a.facing, startHand: a.dribbleHand, spinDir: a.dribbleHand > 0 ? -1 : 1, switched: false, released: false };
     a.energy = Math.max(0, a.energy - 0.035);
     this.emit('dribbleMove', { actorId: a.id, move: type, chain });
@@ -882,7 +897,7 @@ export class GameSim {
     // shaky handles can cough it up when someone's right there
     const close = this.actors.some(o => o.team !== a.team && len2(o.pos.x - a.pos.x, o.pos.z - a.pos.z) < 1.2 && !o.stumble);
     // shaky handles can cough it up when someone's right there — and so can anyone spamming moves
-    const risk = (M.post ? Math.max(0, 0.4 - h) * 0.15 : Math.max(0, 55 - at.ballHandle) * 0.004) + Math.max(0, chain - 2) * 0.05 * (1.2 - h);
+    const risk = (M.post ? Math.max(0, 0.4 - h) * 0.15 : Math.max(0, 55 - at.ballHandle) * 0.004) + Math.max(0, chain - 3) * 0.05 * (1.2 - h);
     if (close && this.rng() < risk) {
       const b = this.ball; b.heldBy = null; a.hasBall = false; a.held = false; a.action = null;
       b.vel = { x: bx * 2 + (this.rng() - 0.5), y: 1, z: bz * 2 + (this.rng() - 0.5) }; b.shot = null; b.noPickupUntil = this.time + 0.2;

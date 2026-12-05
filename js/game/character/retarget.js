@@ -173,6 +173,9 @@ export class MixamoBody {
     this.object.updateMatrixWorld(true);
     // the game skeleton's rest world rotations (root not rotated yet) and the Mixamo bones' aligned rest rotations
     this.align = {}; this.scale = {}; this.rest = {}; this.dir = {}; this.len = {};
+    // the character's hips sit at ITS own height (so it stands at the player's full height on its own legs);
+    // the game's hip motion (bob, crouch, jumps) is added on top
+    this.hipLift = this.bones[MAP.hips] ? this.bones[MAP.hips].getWorldPosition(new THREE.Vector3()).y - gw('hips').y : 0;
     for (const g of ORDER) {
       const mb = this.bones[MAP[g]]; if (!mb) continue;
       const qg = gb[g].getWorldQuaternion(new THREE.Quaternion());
@@ -195,7 +198,9 @@ export class MixamoBody {
       if (LIMB[g] && child && ax >= 0) {
         const gLen = gw(LIMB[g]).distanceTo(gw(g));
         const mLen = child.getWorldPosition(new THREE.Vector3()).distanceTo(mb.getWorldPosition(new THREE.Vector3()));
-        const r = Math.max(0.8, Math.min(1.25, gLen / Math.max(1e-5, mLen)));
+        // arms follow the player's wingspan; legs keep the character's own length (its height is already the player's)
+        const legs = g.startsWith('thigh') || g.startsWith('shin');
+        const r = legs ? 1 : Math.max(0.8, Math.min(1.25, gLen / Math.max(1e-5, mLen)));
         sc.setComponent(ax, sc.getComponent(ax) * r);
         this.len[g] = mLen * r;
       }
@@ -232,6 +237,7 @@ export class MixamoBody {
       mb.parent.updateWorldMatrix(true, false);
       // position: the hips follow the game; everything else hangs off its parent with the character's own offset
       if (g !== 'hips') _p.copy(this.rest[g]).applyMatrix4(mb.parent.matrixWorld);
+      else _p.y += this.hipLift * this.char.root.scale.y;
       // arms / legs: solve the elbow / knee so the hand / foot reaches the game's hand / foot
       const ik = IK[g];
       if (ik && this.len[g] && this.len[ik.mid]) {
