@@ -265,8 +265,8 @@ export async function startTeamGame(app, opts) {
     if (passPick != null) { c.pass = true; c.passTo = passPick; passPick = null; }
     return c;
   }
-  const toWire = (c) => ({ mx: Math.round(c.moveX * 100) / 100, mz: Math.round(c.moveZ * 100) / 100, sp: c.sprint ? 1 : 0, sh: c.shoot ? 1 : 0, df: c.defend ? 1 : 0, po: c.post ? 1 : 0, fa: c.face == null ? null : Math.round(c.face * 1000) / 1000 });
-  const fromWire = (w) => ({ ...EMPTY_COMMAND(), moveX: w.mx || 0, moveZ: w.mz || 0, sprint: !!w.sp, shoot: !!w.sh, defend: !!w.df, post: !!w.po, face: w.fa ?? null });
+  const toWire = (c) => ({ mx: Math.round(c.moveX * 100) / 100, mz: Math.round(c.moveZ * 100) / 100, sp: c.sprint ? 1 : 0, sh: c.shoot ? 1 : 0, df: c.defend ? 1 : 0, po: c.post ? 1 : 0, hu: c.human ? 1 : 0, fa: c.face == null ? null : Math.round(c.face * 1000) / 1000 });
+  const fromWire = (w) => ({ ...EMPTY_COMMAND(), moveX: w.mx || 0, moveZ: w.mz || 0, sprint: !!w.sp, shoot: !!w.sh, defend: !!w.df, post: !!w.po, human: !!w.hu, face: w.fa ?? null });
   // remote players' latest controls (host only) + their one-shot presses, applied once each
   const remote = new Map(); // slot -> { cmd, once: {...}, waitShoot }
   let onceSeq = 0, pendingOnce = null;

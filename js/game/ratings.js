@@ -84,14 +84,16 @@ export function baseChance(p, kind, dist, moveSpeed = 0, coverage = 0) {
     case 'three': c = 0.09 + a.threePoint * 0.0045 - Math.max(0, dist - COURT.threeR) * 0.04 - beyondRange(p, dist) * 0.3 + lvl('splash-zone') * 0.025; break;
     case 'ft':    c = 0.25 + a.freeThrow * 0.0068 + lvl('charity-stripe') * 0.02; break;
     case 'layup': c = 0.38 + (moveSpeed > 2 ? a.drivingLayup : a.closeShot) * 0.0055 + lvl('soft-touch') * 0.025; break;
-    case 'dunk':  c = 0.55 + (moveSpeed > 2 ? a.drivingDunk : a.standingDunk) * 0.0045 + lvl('rim-wrecker') * 0.02; break;
+    // wide open: 1 dunk rating ≈ 41% · 50 ≈ 69% · 80 ≈ 86% · 99 ≈ 96% (+ up to 4% from Rim Wrecker), max 98%
+    // (contests are judged at the rim, at the moment of the dunk — see GameSim._dunkContest)
+    case 'dunk':  c = 0.40 + (moveSpeed > 2 ? a.drivingDunk : a.standingDunk) * 0.0057 + lvl('rim-wrecker') * 0.01; break;
     default: c = 0.4;
   }
   if (kind === 'mid' || kind === 'three' || kind === 'close') {
     if (moveSpeed > 5) c -= 0.12; else if (moveSpeed > 2.5) c -= 0.06; // shooting on the move
   }
   // a hand in your face hurts every shot type — smothered jumpers almost never fall (dunks power through more)
-  c *= openFactor(coverage * (kind === 'dunk' ? 0.6 : kind === 'layup' ? 0.85 : 1));
+  c *= openFactor(coverage * (kind === 'dunk' ? 0.9 : kind === 'layup' ? 0.85 : 1));
   return Math.max(0.01, Math.min(0.97, c));
 }
 

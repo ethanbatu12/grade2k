@@ -103,8 +103,8 @@ export class GameSim {
   actorById(id) { return this.actors.find(a => a.id === id); }
   holder() { return this.ball.heldBy ? this.actorById(this.ball.heldBy) : null; }
 
-  /** Info the HUD needs about what E would do right now. */
-  finishOption(actor) {
+  /** Info the HUD needs about what a finish would be right now. only: 'dunk' | 'layup' | null (either). */
+  finishOption(actor, only = null) {
     if (!actor.hasBall || actor.action || !actor.onGround) return null;
     const h = this.targetHoop(actor);
     const d = len2(h.x - actor.pos.x, h.z - actor.pos.z);
@@ -115,6 +115,9 @@ export class GameSim {
     const dunkRating = speed > 2 ? a.drivingDunk : a.standingDunk;
     const canReach = actor.prof.reach + actor.prof.maxJump + (speed > 2 ? 0.1 : 0) >= HOOP.rimY + 0.12;
     const dunk = canReach && dunkRating >= 45 && d < (speed > 2 ? 4.2 : 2.0);
+    // E at the rim: anyone can try a dunk — ratings decide how high they get and how often it goes down
+    if (only === 'dunk') return d < (speed > 2 ? 4.2 : 2.0) ? { kind: 'dunk', dist: d } : null;
+    if (only === 'layup') return d < 0.8 ? null : { kind: 'layup', dist: d };
     if (!dunk && d < 0.8) return null; // too far under the rim to lay it up
     return { kind: dunk ? 'dunk' : 'layup', dist: d };
   }
@@ -149,8 +152,8 @@ export class GameSim {
   }
 
   /** Would the shoot button turn into a layup/dunk right now? (driving at the rim, or very close) */
-  autoFinish(actor) {
-    const opt = this.finishOption(actor);
+  autoFinish(actor, only = null) {
+    const opt = this.finishOption(actor, only);
     if (!opt) return null;
     const h = this.targetHoop(actor);
     const tx = (h.x - actor.pos.x) / opt.dist, tz = (h.z - actor.pos.z) / opt.dist;
@@ -228,11 +231,13 @@ export class GameSim {
       if (a.action) { a.posting = false; a.postBlock = true; } // let go of R to post up again
     } else if (!a.action && a.onGround && a.hasBall) {
       if (cmd.finish) {
-        const opt = this.finishOption(a);
+        // people: the finish key (G) is layups / floaters only — dunks are on the shoot key (E)
+        const opt = this.finishOption(a, cmd.human ? 'layup' : null);
         if (opt) this._startFinish(a, opt.kind, hoop);
       } else if (shootPressed) {
         // like 2K: the shoot button attacks the rim when you're driving at it (or right under it)
-        const opt = !a.ftMode && this.autoFinish(a);
+        // people: holding shoot (E) at the rim dunks if you can, otherwise it's a jumper (G lays it up)
+        const opt = !a.ftMode && this.autoFinish(a, cmd.human ? 'dunk' : null);
         if (opt) this._startFinish(a, opt.kind, hoop);
         else this._startJumper(a, hoop);
       } else if (cmd.move && a.moveCd <= 0 && MOVES[cmd.move] && !MOVES[cmd.move].post) {
@@ -453,8 +458,9 @@ export class GameSim {
     const gatherT = kind === 'dunk' ? 0.17 - 0.05 * dq : 0;
     const gv = Math.min(speed, 4.2);
     const travel = Math.max(0, d - stopAt - gv * gatherT);
+    // every dunk gets the hand over the rim: weak dunkers just barely, great ones rise way above it
     let jump = kind === 'dunk'
-      ? Math.min(prof.maxJump + 0.1 + 0.12 * dq, Math.max(0.35, HOOP.rimY + 0.2 + 0.28 * dq - prof.reach))
+      ? Math.max(0.35, HOOP.rimY + 0.1 + 0.4 * dq - prof.reach)
       : floater ? Math.min(prof.maxJump * 0.6, 0.35) : Math.min(prof.maxJump * 0.8, 0.6);
     const vy = Math.sqrt(2 * GRAVITY * jump);
     const tApex = vy / GRAVITY;
@@ -469,8 +475,9 @@ export class GameSim {
     }
     a.onGround = gatherT > 0;
     a.ftMode = false;
-    const cov = this.coverage(a) * (pkg.coverMult ?? 1);
-    const chance = Math.max(0.05, Math.min(0.99, baseChance(a.data, floater ? 'close' : kind, d, speed, cov) + (pkg.chance || 0)));
+    // dunks: the open chance now; the contest is judged at the rim when he throws it down (_dunkContest)
+    const cov = kind === 'dunk' ? 0 : this.coverage(a) * (pkg.coverMult ?? 1);
+    const chance = Math.max(0.05, Math.min(kind === 'dunk' ? 0.98 : 0.97, baseChance(a.data, floater ? 'close' : kind, d, speed, cov) + (pkg.chance || 0)));
     a.action = { type: kind, t: 0, tApex: floater ? tApex * 0.85 : tApex, hoop, kind, released: false, value: 2, chance, moveSpeed: speed, startBall: { ...this.ball.pos }, pkg: pkg.id, pkgName: pkg.name, floater, blockMult: pkg.blockMult ?? 1, startHand: a.dribbleHand,
       dq, gatherT, launchV, launched: gatherT <= 0, hx: hoop.x, hz: hoop.z };
     this.emit('finishStart', { actorId: a.id, kind, pkg: pkg.id });
@@ -603,8 +610,42 @@ export class GameSim {
     this.emit('shot', { actorId: a.id, stepback: act.stepback, kind: act.kind, value: act.value, grade: timing.grade, green: timing.green, dark: !!timing.dark, chance, fill, target: act.meter.target, coverage: act.coverage, coverageLabel: coverageLabel(act.coverage), dist: act.zone.dist });
   }
 
+  /**
+   * How well the defense contests a dunk at the moment it goes down: 0 = nobody there … 1 = a great rim
+   * protector right there at the top of his jump. Timing matters most: meeting him at the rim at your peak is
+   * a big contest, jumping too early / too late much less, standing there with your hands up a little, a
+   * defender a step away barely at all. Great dunkers power through some of it.
+   */
+  _dunkContest(a) {
+    let c = 0;
+    for (const o of this.actors) {
+      if (o.team === a.team || o.stumble > 0) continue;
+      const dd = Math.hypot(o.pos.x - a.pos.x, o.pos.z - a.pos.z);
+      const close = Math.max(0, Math.min(1, 1 - (dd - 0.45) / 1.5));
+      if (close <= 0) continue;
+      let timing;
+      if (!o.onGround) {
+        // in the air: best right at the top of his jump (vertical speed ~0), worse rising or coming down
+        const v0 = Math.sqrt(2 * GRAVITY * Math.max(0.2, o.prof.maxJump));
+        const peak = 1 - Math.min(1, Math.abs(o.vel.y) / v0);
+        const handsUp = (o.pos.y + o.prof.reach) >= HOOP.rimY - 0.1 ? 1 : 0.7; // can he even get up there?
+        timing = (0.45 + 0.55 * peak * peak) * handsUp;
+      } else timing = o.defending ? 0.3 : 0.15;                              // hands up on the floor / just standing there
+      const at = o.data.attributes || {};
+      const q = Math.max(0, Math.min(1, (((at.interiorDefense ?? 60) + (at.block ?? 60)) / 2 - 35) / 60));
+      c = Math.max(c, close * timing * (0.55 + 0.45 * q));
+    }
+    return Math.min(1, c * (1 - 0.35 * (a.action?.dq || 0)));
+  }
+
   _releaseFinish(a) {
     const act = a.action;
+    if (act.type === 'dunk') {
+      // perfect contest ≈ cuts the chance to about a quarter · hands up on the floor ≈ -10% · a step away ≈ a few %
+      const contest = this._dunkContest(a);
+      act.contest = contest;
+      act.chance = Math.max(0.05, act.chance * (1 - 0.78 * contest));
+    }
     const make = this.rng() < act.chance;
     const h = act.hoop;
     const from = this._handPos(a);

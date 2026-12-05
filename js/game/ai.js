@@ -3,6 +3,7 @@
 // how cleanly it times its shot meter.
 import { EMPTY_COMMAND } from './sim.js';
 import { COURT } from './constants.js';
+import { shotRange } from './ratings.js';
 
 export const DIFFICULTY = {
   rookie:  { name: 'Rookie',       react: 0.38, timingMs: 55, contest: 0.45, stealAggro: 0.35, iq: 0.45 },
@@ -91,7 +92,11 @@ export class CpuBrain {
       return cmd;
     }
     const cover = sim.coverage(me);
-    const clock = this.match ? this.match.shotClock : 99;
+    // whichever runs out first: the shot clock or the game clock (end of a quarter)
+    const clock = this.match ? Math.min(this.match.shotClock, this.match.gameClock ?? 99) : 99;
+    // never jack it up from way out: only inside this player's range, unless time is about to run out
+    const maxD = shotRange(me.data) + 0.4, desperate = clock < 1.0;
+    const inRange = dist <= maxD || desperate;
     const oppD0 = opp ? len(opp.pos.x - me.pos.x, opp.pos.z - me.pos.z) : 9;
 
     // post game: bigger, stronger players back their man down and go to work near the rim
@@ -132,19 +137,19 @@ export class CpuBrain {
       const pool = ['cross', 'cross', 'btl', 'btb', 'hesi', 'spin', ...(shooter ? ['stepback', 'stepback'] : [])];
       cmd.move = pool[Math.floor(rng() * pool.length)];
       cmd.moveX = (rng() - 0.5); cmd.moveZ = (rng() - 0.5);
-      this.plan = cmd.move === 'stepback' ? 'shoot' : rng() < 0.6 ? 'drive' : null;
+      this.plan = cmd.move === 'stepback' && dist + 1.2 <= maxD ? 'shoot' : rng() < 0.6 ? 'drive' : null;
       this.driveSide = rng() < 0.5 ? 1 : -1;
       this.planT = 0.45;
       return cmd;
     }
-    if (opp && opp.stumble > 0 && this.plan !== 'shoot') this.plan = dist < 6.5 ? 'drive' : 'shoot'; // ankles gone: attack
+    if (opp && opp.stumble > 0 && this.plan !== 'shoot') this.plan = dist < 6.5 || !inRange ? 'drive' : 'shoot'; // ankles gone: attack
 
     if (this.planT <= 0 || !this.plan) {
       this.planT = 0.35 + rng() * 0.4 + (1 - d.iq) * 0.3;
       const open = cover < 0.3 + (rating - 60) * 0.004;
       // right after the check, give the defense a second to get set (no instant snipes off the check)
       const settled = !this.match || this.match.liveAt == null || sim.time - this.match.liveAt > 1.1;
-      const wantShoot = (open && settled && rating + rng() * 25 > 70 && dist < 9) || clock < 3.5;
+      const wantShoot = (open && settled && rating + rng() * 25 > 70 && dist < Math.min(9, maxD)) || (clock < 3.5 && inRange);
       const beatDefender = !opp || oppBetween < 0.2 || oppD > 2.4 ||
         (rng() < 0.35 + (a.ballHandle + a.speedWithBall - (opp.data.attributes.perimeterDefense * 2)) * 0.004);
       const canFinish = a.drivingLayup > 55 || a.drivingDunk > 60;
@@ -154,6 +159,7 @@ export class CpuBrain {
       else { this.plan = 'jab'; this.spot = this.pickSpot(hoop, rating); }
     }
 
+    if (this.plan === 'shoot' && !inRange) this.plan = 'drive'; // drifted out of range: attack instead
     if (this.plan === 'shoot') {
       if (me.onGround && len(me.vel.x, me.vel.z) < 2.5) { cmd.shoot = true; this.plan = null; }
       return cmd; // stop and rise up

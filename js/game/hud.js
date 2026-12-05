@@ -9,8 +9,8 @@ function controlsRows(k) {
   return [
     r('Move', `${k('forward')} ${k('left')} ${k('back')} ${k('right')}`),
     r('Shoot — hold, release in the green', k('shoot')),
-    r('Drive at the rim + Shoot = layup / dunk', ''),
-    r('Layup / Dunk only', k('finish')),
+    r('Dunk — hold Shoot at the rim', k('shoot')),
+    r('Layup / floater', k('finish')),
     r('Jump / contest · rebound when the ball is loose', k('jump')),
     r('Crossover', k('cross')),
     r('Hesitation', k('hesi')),

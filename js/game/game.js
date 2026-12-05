@@ -467,9 +467,9 @@ export async function startGame(app, playerId) {
     const screen = tmp.z < 1 ? { x: (tmp.x * 0.5 + 0.5) * window.innerWidth, y: (-tmp.y * 0.5 + 0.5) * window.innerHeight } : null;
     hud.updateMeter(actor.action, screen, dt);
     hud.setEnergy(actor.energy);
-    const opt = sim.finishOption(actor);
-    const auto = opt && !actor.ftMode && sim.autoFinish(actor);
-    const verb = opt && (opt.kind === 'dunk' ? 'Dunk' : 'Layup');
+    const opt = sim.finishOption(actor, 'layup');
+    const auto = !actor.ftMode && sim.autoFinish(actor, 'dunk');
+    const verb = actor.pkgs?.layup === 'floater' && opt && opt.dist > 3 ? 'Floater' : 'Layup';
     const oppHasBall = cpu && cpu.hasBall;
     if (gameOverShown) hud.setPrompt('');
     else if (match && match.waitingForYou) hud.setPrompt(`Check ball — press <kbd>${promptKeys.shoot}</kbd> to check it`);
@@ -479,7 +479,7 @@ export async function startGame(app, playerId) {
     else if (actor.posting) hud.setPrompt(`Posting up — back him down · <kbd>${promptKeys.shoot}</kbd> hook · <kbd>${promptKeys.cross}</kbd> drop step · <kbd>${promptKeys.spin}</kbd> spin · <kbd>${promptKeys.hesi}</kbd> shimmy · <kbd>${promptKeys.stepback}</kbd> fade`);
     else if (shiftLock && !document.pointerLockElement && !paused) hud.setPrompt('Shift lock on — click the court to lock your mouse');
     else if (oppHasBall) hud.setPrompt(`Defense: hold <kbd>${promptKeys.defend}</kbd> hands out (slows him) · <kbd>${promptKeys.steal}</kbd> steal · <kbd>${promptKeys.jump}</kbd> contest`);
-    else if (auto) hud.setPrompt(`<kbd>${promptKeys.shoot}</kbd> ${verb}`);
+    else if (auto) hud.setPrompt(`Hold <kbd>${promptKeys.shoot}</kbd> Dunk${opt ? ` · <kbd>${promptKeys.finish}</kbd> ${verb}` : ''}`);
     else if (opt) hud.setPrompt(`<kbd>${promptKeys.shoot}</kbd> Jumper · <kbd>${promptKeys.finish}</kbd> ${verb}`);
     else if (actor.ftMode && actor.hasBall && !actor.action) hud.setPrompt(`Free throw — hold <kbd>${promptKeys.shoot}</kbd>, release in the green`);
     else if (!actor.hasBall && !sim.ball.heldBy && !actor.action) hud.setPrompt(opp ? `Loose ball — <kbd>${promptKeys.jump}</kbd> to go up for the rebound!` : `Go get the ball · or <kbd>${promptKeys.ft}</kbd> for the free-throw line`);
