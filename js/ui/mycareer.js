@@ -453,25 +453,36 @@ export async function renderAnnouncerAdmin(app) {
   bindNav(app);
   if (getMode() !== 'cloud' || !(await isAdmin())) { $('#body', app).innerHTML = '<div class="panel empty"><h2>Admins only</h2><p class="muted">Only the game\'s owner can edit the announcer.</p></div>'; return; }
   const [officials, lines] = await Promise.all([loadOfficialPlayers(true), loadAnnouncerLines(true)]);
-  let pick = officials[0]?.id;
+  if (!officials.length) { $('#body', app).innerHTML = '<div class="panel empty"><h2>No official players yet</h2><p class="muted">Make some players first — they become the official players everyone plays as.</p></div>'; return; }
+  let pick = officials[0].id;
+  const drafts = {};     // unsaved edits per player (kept when you switch players)
   const current = (id) => {
+    if (drafts[id]) return drafts[id];
     const d = PLAYER_DEFAULTS[id] || {}, db = lines[id] || {};
     return Object.fromEntries(LINE_KEYS.map(([k, , list]) => [k, db[k] ?? d[k] ?? (list ? [] : '')]));
   };
+  window.__leaveGuard = async () => !Object.keys(drafts).length || confirmModal('Leave without saving?', `You have unsaved announcer lines for ${Object.keys(drafts).length} player${Object.keys(drafts).length === 1 ? '' : 's'}.`, 'Leave');
   const draw = () => {
     const p = officials.find(x => x.id === pick), cur = current(pick);
     $('#body', app).innerHTML = `
       <div class="ann-layout">
-        <div class="panel ann-list">${officials.map(o => `<button class="ann-p ${o.id === pick ? 'on' : ''}" data-p="${esc(o.id)}"><b>${esc(o.name)}</b><span class="muted">${esc(current(o.id).nickname || o.nickname || '')}</span>${lines[o.id] ? '<span class="pill" style="font-size:9px">edited</span>' : ''}</button>`).join('')}</div>
+        <div class="panel ann-list">${officials.map(o => `<button class="ann-p ${o.id === pick ? 'on' : ''}" data-p="${esc(o.id)}"><b>${esc(o.name)}</b><span class="muted">${esc(current(o.id).nickname || o.nickname || '')}</span>${drafts[o.id] ? '<span class="pill unsaved" style="font-size:9px;background:#f59e0b;color:#1a1000">not saved</span>' : lines[o.id] ? '<span class="pill" style="font-size:9px">saved</span>' : ''}</button>`).join('')}</div>
         <div class="panel">
           <h2 style="margin-top:0">${esc(p.name)} <span class="muted" style="font-size:14px">#${esc(p.number)} · ${esc(p.position)} · ${esc(getArchetype(p).name)}</span></h2>
           <p class="muted" style="margin-top:-6px">One line per row. Use <code>{name}</code> for the nickname. The announcer picks a different line each time; misses use the jokes. Keep it playful — these get read out loud.</p>
           ${LINE_KEYS.map(([k, label, list]) => `<div class="field"><label>${esc(label)} ${list ? `<button class="btn small" data-test="${k}" type="button">▶ Hear one</button>` : ''}</label>
             ${list ? `<textarea class="input" rows="${Math.max(2, Math.min(6, (cur[k] || []).length + 1))}" data-k="${k}">${esc((cur[k] || []).join('\n'))}</textarea>` : `<input class="input" data-k="${k}" maxlength="30" value="${esc(cur[k] || '')}">`}</div>`).join('')}
-          <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" id="save">Save for everyone</button><button class="btn" id="reset">Reset to defaults</button></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn primary" id="save">Save for everyone</button><button class="btn" id="reset">Reset to defaults</button><span id="ann-status" class="muted" style="font-size:13px${drafts[pick] ? ';color:#f59e0b' : ''}">${drafts[pick] ? '● Not saved yet' : lines[pick] ? '✓ Saved — everyone hears these' : 'Using the default lines'}</span></div>
         </div>
       </div>`;
     app.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { pick = b.dataset.p; draw(); });
+    // typing: keep it as a draft for this player (so switching players doesn't lose it) and show it's unsaved
+    app.querySelectorAll('[data-k]').forEach(el => el.addEventListener('input', () => {
+      drafts[pick] = read();
+      const st = $('#ann-status', app); if (st) { st.textContent = '● Not saved yet'; st.style.color = '#f59e0b'; }
+      const btn = app.querySelector(`[data-p="${CSS.escape(pick)}"]`);
+      if (btn && !btn.querySelector('.pill.unsaved')) { btn.querySelector('.pill')?.remove(); btn.insertAdjacentHTML('beforeend', '<span class="pill unsaved" style="font-size:9px;background:#f59e0b;color:#1a1000">not saved</span>'); }
+    }));
     const read = () => {
       const d = {};
       app.querySelectorAll('[data-k]').forEach(el => {
@@ -482,12 +493,18 @@ export async function renderAnnouncerAdmin(app) {
     };
     $('#save', app).onclick = async (e) => {
       e.target.disabled = true;
-      try { const d = read(); await saveAnnouncerLines(pick, d); lines[pick] = d; toast('Saved — everyone hears the new lines'); draw(); }
-      catch (err) { toast(err.message); e.target.disabled = false; }
+      const st = $('#ann-status', app); if (st) { st.textContent = 'Saving…'; st.style.color = ''; }
+      try { const d = read(); await saveAnnouncerLines(pick, d); lines[pick] = d; delete drafts[pick]; toast('Saved — everyone hears the new lines'); draw(); }
+      catch (err) {
+        // keep the error on screen (a toast is easy to miss)
+        if (st) { st.textContent = `✗ Not saved: ${err.message}`; st.style.color = '#f87171'; }
+        toast(err.message); e.target.disabled = false;
+      }
     };
     $('#reset', app).onclick = () => {
       const d = PLAYER_DEFAULTS[pick] || {};
       app.querySelectorAll('[data-k]').forEach(el => { const v = d[el.dataset.k]; el.value = Array.isArray(v) ? v.join('\n') : (v || ''); });
+      drafts[pick] = read(); draw();
       toast('Defaults filled in — press Save to keep them');
     };
     app.querySelectorAll('[data-test]').forEach(b => b.onclick = async () => {
@@ -501,4 +518,5 @@ export async function renderAnnouncerAdmin(app) {
     });
   };
   draw();
+  return () => { window.__leaveGuard = null; };
 }

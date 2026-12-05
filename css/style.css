@@ -24,7 +24,9 @@ body {
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
 }
-button, input, select { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
+textarea.input { color: var(--text); line-height: 1.5; resize: vertical; }
+.input::placeholder { color: var(--muted, #8b9bb4); opacity: .8; }
 a { color: var(--accent2); }
 .hidden { display: none !important; }
 

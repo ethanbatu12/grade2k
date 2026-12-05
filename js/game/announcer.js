@@ -94,7 +94,7 @@ export class Announcer {
   _fresh(list) { this.used ||= new Map(); return list.filter(l => !this.used.has(l) || performance.now() - this.used.get(l) > 90000); }
   _fill(t, vars) { return t.replace(/\{(\w+)\}/g, (_, k) => (vars[k] ?? '')); }
   /** Choose a line: the player's own lines (most of the time, when they have some) or the generic ones. */
-  _line(key, p, vars = {}, customChance = 0.65) {
+  _line(key, p, vars = {}, customChance = 0.85) {
     // the player's own lines, unless they were all used recently (then the generic ones, so nothing repeats)
     const mine = this._fresh(this._custom(p?.officialId, key));
     const list = mine.length && (Math.random() < customChance || !GENERIC[key]) ? mine : (GENERIC[key] || this._custom(p?.officialId, key));
