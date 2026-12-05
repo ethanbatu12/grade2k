@@ -163,7 +163,7 @@ const MODE_KEY = 'grade2k.mixamo.body2';
 // To add one: put its .glb in assets/mixamo/ and add a line here. `id` never changes (players save it).
 // Characters the admin uploads on the Characters page (stored in Supabase) are added to this list for everyone.
 const BUILT_IN = [
-  { id: 'ch38', name: 'Character 1', url: 'assets/mixamo/character.glb' },
+  { id: 'ch38', name: 'Default (built-in)', url: 'assets/mixamo/character.glb' },
 ];
 export const CHARACTERS = [...BUILT_IN];
 const CLOUD_KEY = 'grade2k.characters';
@@ -204,7 +204,8 @@ export const characterInfo = (player) => {
   const byId = CHARACTERS.find(c => c.id === pick);
   if (byId) return byId;
   if (Number.isInteger(pick) && CHARACTERS[pick]) return CHARACTERS[pick];
-  return CHARACTERS[hash(player?.baseId || player?.id || player?.name || '') % CHARACTERS.length];
+  // automatic: only the game's built-in characters — an uploaded character only shows up on players it's assigned to
+  return BUILT_IN[hash(player?.baseId || player?.id || player?.name || '') % BUILT_IN.length];
 };
 export const characterFor = (player) => characterInfo(player).url;
 const picked = (player) => !!player?.appearance?.mixamo && CHARACTERS.some(c => c.id === player.appearance.mixamo);

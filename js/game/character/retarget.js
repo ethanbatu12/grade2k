@@ -65,6 +65,8 @@ const AIM = {
   clavR: ['RightArm', 'upperR'], upperR: ['RightForeArm', 'foreR'], foreR: ['RightHand', 'handR'], handR: ['RightHandMiddle1', null],
   thighL: ['LeftLeg', 'shinL'], shinL: ['LeftFoot', 'footL'], thighR: ['RightLeg', 'shinR'], shinR: ['RightFoot', 'footR'],
 };
+// torso bones' children (to find which way the bone runs, for stretching a taller / shorter player)
+const TORSO_CHILD = { spine: 'Spine1', chest: 'Neck' };
 // arm / leg segments that take the player's own length: bone -> the game bone at its far end
 const LIMB = { upperL: 'foreL', foreL: 'handL', upperR: 'foreR', foreR: 'handR', thighL: 'shinL', shinL: 'footL', thighR: 'shinR', shinR: 'footR' };
 // two-bone chains solved so the hand / foot lands on the game's: root -> { mid, end }
@@ -134,6 +136,16 @@ export class MixamoBody {
     });
     this._colorize(opts.colors || {});
 
+    // ---- fit against the game skeleton's NEUTRAL pose, whatever it's doing right now: in some modes the body is
+    // attached after the player already crouched into a stance or turned — fitting to that would bake the crouch /
+    // turn in (the same player coming out taller or shorter depending on the mode). Put it back after. ----
+    const saved = [];
+    char.root.traverse(o => { if (o.isBone) saved.push([o, o.position.clone(), o.quaternion.clone(), o.scale.clone()]); });
+    const rootSaved = [char.root.position.clone(), char.root.quaternion.clone(), char.root.scale.clone()];
+    char.skeleton?.pose();
+    char.root.position.set(0, 0, 0); char.root.quaternion.identity(); char.root.scale.set(1, 1, 1);
+    char.root.updateMatrixWorld(true);
+
     // ---- face the same way as the game (+z forward, character's left = +x, y up): some tools export
     // characters lying down (z-up) or facing backwards ----
     const wp = (n) => this.bones[n]?.getWorldPosition(new THREE.Vector3());
@@ -155,7 +167,11 @@ export class MixamoBody {
     const top = wy('HeadTop_End') ?? (wy('Head') + (wy('Head') - wy('Neck')) * 2.2);
     const bottom = Math.min(wy('LeftToeBase') ?? wy('LeftFoot'), wy('RightToeBase') ?? wy('RightFoot')) - (wy('LeftFoot') - (wy('LeftToeBase') ?? wy('LeftFoot'))) * 0.6;
     const mh = Math.max(0.01, top - bottom);
-    const k = (char.dims.H * 0.985) / mh;
+    // everyone starts as a ~6'4" version of the character (normal-sized head and hands); the player's real height
+    // is then made up in the legs and torso below — tall players look long and lanky, short ones compact,
+    // instead of everyone being the same person zoomed in or out
+    const REF_H = 1.93;
+    const k = (REF_H * 0.985) / mh;
     model.scale.multiplyScalar(k);
     this.object.updateMatrixWorld(true);
     model.position.y -= (wy('LeftFoot') - char.dims.ankleY) / model.parent.scale.y;
@@ -171,11 +187,21 @@ export class MixamoBody {
       aimBone(mb, mc, dir);
     }
     this.object.updateMatrixWorld(true);
+
+    // ---- the player's height: stretch (or shrink) the legs ~60% and the torso the rest; head and hands stay ----
+    const wv = (n) => this.bones[n]?.getWorldPosition(new THREE.Vector3());
+    const delta = char.dims.H * 0.985 - REF_H * 0.985;          // how much taller / shorter than the base
+    const legLen = (wv('LeftUpLeg') && wv('LeftLeg') && wv('LeftFoot')) ? wv('LeftUpLeg').distanceTo(wv('LeftLeg')) + wv('LeftLeg').distanceTo(wv('LeftFoot')) : 0;
+    const torsoLen = (wv('Spine') && wv('Neck')) ? wv('Spine').distanceTo(wv('Neck')) : 0;
+    const legR = legLen ? Math.max(0.7, Math.min(1.35, 1 + 0.6 * delta / legLen)) : 1;
+    const legGain = legLen * (legR - 1);
+    const torsoR = torsoLen ? Math.max(0.75, Math.min(1.35, 1 + (delta - legGain) / torsoLen)) : 1;
+    const STRETCH = { thighL: legR, shinL: legR, thighR: legR, shinR: legR, spine: torsoR, chest: torsoR };
     // the game skeleton's rest world rotations (root not rotated yet) and the Mixamo bones' aligned rest rotations
     this.align = {}; this.scale = {}; this.rest = {}; this.dir = {}; this.len = {};
     // the character's hips sit at ITS own height (so it stands at the player's full height on its own legs);
     // the game's hip motion (bob, crouch, jumps) is added on top
-    this.hipLift = this.bones[MAP.hips] ? this.bones[MAP.hips].getWorldPosition(new THREE.Vector3()).y - gw('hips').y : 0;
+    this.hipLift = this.bones[MAP.hips] ? this.bones[MAP.hips].getWorldPosition(new THREE.Vector3()).y + legGain - gw('hips').y : 0;
     for (const g of ORDER) {
       const mb = this.bones[MAP[g]]; if (!mb) continue;
       const qg = gb[g].getWorldQuaternion(new THREE.Quaternion());
@@ -184,7 +210,7 @@ export class MixamoBody {
       this.rest[g] = mb.position.clone();                        // the character's OWN joint offset (its proportions)
       mb.matrixWorld.decompose(_p, _q, _s);
       // which local axis runs along the bone (toward its child): the length axis
-      const childName = AIM[g]?.[0], child = childName && this.bones[childName];
+      const childName = AIM[g]?.[0] ?? TORSO_CHILD[g], child = childName && this.bones[childName];
       let ax = 1;
       if (child) {
         const d = child.position.clone(); this.dir[g] = d.clone().normalize();
@@ -200,10 +226,11 @@ export class MixamoBody {
         const mLen = child.getWorldPosition(new THREE.Vector3()).distanceTo(mb.getWorldPosition(new THREE.Vector3()));
         // arms follow the player's wingspan; legs keep the character's own length (its height is already the player's)
         const legs = g.startsWith('thigh') || g.startsWith('shin');
-        const r = legs ? 1 : Math.max(0.8, Math.min(1.25, gLen / Math.max(1e-5, mLen)));
+        const r = legs ? STRETCH[g] : Math.max(0.8, Math.min(1.25, gLen / Math.max(1e-5, mLen)));
         sc.setComponent(ax, sc.getComponent(ax) * r);
         this.len[g] = mLen * r;
       }
+      if ((g === 'spine' || g === 'chest') && child && ax >= 0) sc.setComponent(ax, sc.getComponent(ax) * STRETCH[g]);
       this.scale[g] = sc;
     }
     // hide the game's own meshes (the skeleton keeps working); optionally keep the player's own head
@@ -215,6 +242,10 @@ export class MixamoBody {
       if (!keep) { o.visible = false; this.hidden.push(o); }
     });
     this.headBone = this.bones.Head;
+    // put the game skeleton back the way it was
+    for (const [o, p, q, sc] of saved) { o.position.copy(p); o.quaternion.copy(q); o.scale.copy(sc); }
+    char.root.position.copy(rootSaved[0]); char.root.quaternion.copy(rootSaved[1]); char.root.scale.copy(rootSaved[2]);
+    char.root.updateMatrixWorld(true);
   }
 
   /** Copy the game skeleton's pose onto the Mixamo body. Call after the animator has updated. */

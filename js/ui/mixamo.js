@@ -110,7 +110,8 @@ export async function mountPreview(el, { player = null } = {}) {
   const body = await attachMixamoBody(ch, pl, { mine: true, shadows: false });
   setMixamoBodyMode(prevMode);
   if (!body) throw new Error('Could not build the Mixamo body');
-  const ball = new THREE.Mesh(new THREE.SphereGeometry(0.12, 24, 16), new THREE.MeshStandardMaterial({ color: '#e06a1b', roughness: 0.7 })); scene.add(ball);
+  const { ballMaterial } = await import('../game/textures.js');
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(0.12, 32, 20), ballMaterial()); scene.add(ball);
   const cam = new THREE.PerspectiveCamera(38, 1, 0.05, 80);
   const size = () => { const w = el.clientWidth, h = el.clientHeight; renderer.setSize(w, h); cam.aspect = w / h; cam.updateProjectionMatrix(); };
   size();

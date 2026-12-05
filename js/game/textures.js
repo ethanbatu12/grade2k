@@ -135,37 +135,56 @@ export function courtTexture(renderer, quality = 'high') {
 }
 
 /** Orange pebbled ball with black seams (equirectangular). */
-export function ballTexture() {
-  const W = 512, H = 256;
-  const c = document.createElement('canvas');
-  c.width = W; c.height = H;
-  const g = c.getContext('2d');
-  g.fillStyle = '#d4601c';
-  g.fillRect(0, 0, W, H);
-  const rand = mulberry(3);
-  for (let i = 0; i < 9000; i++) {
-    g.fillStyle = rand() > 0.5 ? 'rgba(0,0,0,0.08)' : 'rgba(255,190,120,0.08)';
-    g.fillRect(rand() * W, rand() * H, 1.5, 1.5);
-  }
-  g.strokeStyle = '#1a0d05';
-  g.lineWidth = 5;
-  // equator + one full meridian circle
-  g.beginPath(); g.moveTo(0, H / 2); g.lineTo(W, H / 2); g.stroke();
-  for (const u of [0, W / 2]) { g.beginPath(); g.moveTo(u, 0); g.lineTo(u, H); g.stroke(); }
-  g.beginPath(); g.moveTo(W - 2, 0); g.lineTo(W - 2, H); g.stroke();
-  // the two curved seams
-  for (const off of [W / 4, (3 * W) / 4]) {
-    g.beginPath();
-    for (let y = 0; y <= H; y += 2) {
-      const lat = (y / H - 0.5) * Math.PI;
-      const x = off + Math.sin(lat * 2) * 0 + Math.cos(lat) * 0 + (Math.sin(lat) * W * 0.11);
-      if (y === 0) g.moveTo(x, y); else g.lineTo(x, y);
+// ---------------- basketball ----------------
+// Drawn on the sphere itself (every pixel -> its point on the ball), so the seams sit right everywhere:
+// the two straight seams that cross the ball, the two curved side seams, black rubber channels, leather pebbles.
+let ballCache = null;
+function ballMaps() {
+  if (ballCache) return ballCache;
+  const W = 1024, H = 512;
+  const col = document.createElement('canvas'); col.width = W; col.height = H;
+  const bmp = document.createElement('canvas'); bmp.width = W; bmp.height = H;
+  const cg = col.getContext('2d'), bg = bmp.getContext('2d');
+  const ci = cg.createImageData(W, H), bi = bg.createImageData(W, H);
+  const rand = mulberry(7);
+  // pebble grain: a fine random field, blurred a touch by sampling neighbours
+  const grain = new Float32Array(W * H); for (let i = 0; i < grain.length; i++) grain[i] = rand();
+  const peb = (x, y) => { const i = ((y % H) + H) % H * W + ((x % W) + W) % W; return grain[i]; };
+  const SEAM = 0.022, EDGE = 0.012;                       // channel half-width, soft edge (in sphere units)
+  for (let r = 0; r < H; r++) {
+    const th = (r + 0.5) / H * Math.PI, st = Math.sin(th), ny = Math.cos(th);
+    for (let c = 0; c < W; c++) {
+      const ph = (c + 0.5) / W * Math.PI * 2;
+      const nx = -Math.cos(ph) * st, nz = Math.sin(ph) * st;
+      // distance (roughly) to the nearest seam
+      const d1 = Math.abs(ny);                                            // seam around the middle
+      const d2 = Math.abs(nx);                                            // seam over the top
+      const d3 = Math.abs(Math.abs(nz) - (0.62 + 0.3 * ny * ny)) * 0.8;   // the two curved side seams
+      const d = Math.min(d1, d2, d3);
+      const seam = d < SEAM ? 1 : d < SEAM + EDGE ? 1 - (d - SEAM) / EDGE : 0;
+      // leather: warm orange, a little variation; slightly darker toward the seams (worn in)
+      const p = (peb(c, r) + peb(c + 1, r) + peb(c, r + 1) + peb(c - 1, r) + peb(c, r - 1)) / 5;
+      const shade = 0.93 + 0.1 * p - 0.06 * Math.max(0, 1 - d / 0.08);
+      let R = 214 * shade, G = 96 * shade, B = 34 * shade;
+      R = R * (1 - seam) + 22 * seam; G = G * (1 - seam) + 16 * seam; B = B * (1 - seam) + 12 * seam;
+      const i = (r * W + c) * 4;
+      ci.data[i] = R; ci.data[i + 1] = G; ci.data[i + 2] = B; ci.data[i + 3] = 255;
+      // bump: raised pebbles, sunken channels
+      const h = seam > 0 ? 40 * (1 - seam) : 120 + 110 * (peb(c, r) > 0.62 ? 1 : 0) * (0.6 + 0.4 * p);
+      bi.data[i] = bi.data[i + 1] = bi.data[i + 2] = h; bi.data[i + 3] = 255;
     }
-    g.stroke();
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  cg.putImageData(ci, 0, 0); bg.putImageData(bi, 0, 0);
+  const map = new THREE.CanvasTexture(col); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4;
+  const bump = new THREE.CanvasTexture(bmp);
+  ballCache = { map, bump };
+  return ballCache;
+}
+export function ballTexture() { return ballMaps().map; }
+/** The ball's material: orange pebbled leather with black channels. */
+export function ballMaterial() {
+  const { map, bump } = ballMaps();
+  return new THREE.MeshStandardMaterial({ map, bumpMap: bump, bumpScale: 0.6, roughness: 0.62, metalness: 0 });
 }
 
 /** Jersey number decal. */

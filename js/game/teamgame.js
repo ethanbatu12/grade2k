@@ -12,7 +12,7 @@ import { buildArena, animateNets } from './court.js';
 import { buildCharacter } from './character/rig.js';
 import { CharacterAnimator } from './character/animator.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { ballTexture } from './textures.js';
+import { ballTexture, ballMaterial } from './textures.js';
 import { Hud } from './hud.js';
 import { Sfx } from './sfx.js';
 import { BALL, SIM_HZ, ARENA, GRAVITY } from './constants.js';
@@ -97,7 +97,7 @@ export async function startTeamGame(app, opts) {
     t.appendChild(document.createTextNode(i === mySlot && !isReplay ? `YOU ${jersey(r)}`.trim() : jersey(r) + (r.name || displayName(r.build))));
     tags.appendChild(t); return t;
   });
-  const ballMesh = new THREE.Mesh(new THREE.SphereGeometry(BALL.r, 32, 20), new THREE.MeshStandardMaterial({ map: ballTexture(), roughness: 0.75 }));
+  const ballMesh = new THREE.Mesh(new THREE.SphereGeometry(BALL.r, 32, 20), ballMaterial());
   ballMesh.castShadow = settings.shadows; scene.add(ballMesh);
   const ballShadow = new THREE.Mesh(new THREE.CircleGeometry(BALL.r * 1.1, 16), new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.35, depthWrite: false }));
   ballShadow.rotation.x = -Math.PI / 2; scene.add(ballShadow);

@@ -10,7 +10,7 @@ import { buildCharacter } from './character/rig.js';
 import { CharacterAnimator } from './character/animator.js';
 import { prepareMixamoBody, attachMixamoBody } from './mixamo.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { ballTexture } from './textures.js';
+import { ballTexture, ballMaterial } from './textures.js';
 import { Hud } from './hud.js';
 import { Sfx } from './sfx.js';
 import { BALL, HOOPS, SIM_HZ, ARENA, COURT } from './constants.js';
@@ -117,7 +117,7 @@ export async function startGame(app, playerId) {
   }
   const ballMesh = new THREE.Mesh(
     new THREE.SphereGeometry(BALL.r, 32, 20),
-    new THREE.MeshStandardMaterial({ map: ballTexture(), roughness: 0.75 })
+    ballMaterial()
   );
   ballMesh.castShadow = settings.shadows;
   scene.add(ballMesh);
