@@ -943,7 +943,9 @@ export class GameSim {
       const pd = o.data.attributes.perimeterDefense ?? 60;
       const lateral = type === 'cross' || type === 'btl' ? 1 : type === 'hesi' || type === 'spin' ? 0.9 : type === 'btb' ? 0.8 : 0.6;
       const p = Math.max(0.08, Math.min(0.85, (0.12 + (at.ballHandle - pd) * 0.008 + h * h * 0.6 + Math.min(chain, 2) * 0.05 - fade * 0.7) * lateral));
-      if (this.rng() < p * (o.human ? 0.6 : 1)) o.beatUntil = this.time + (0.2 + 0.45 * h * h) * (0.8 + 0.4 * this.rng()) * lateral * (1 - 0.5 * fade) * (o.human ? 0.7 : 1);
+      // CPU defenders read the hesi a bit better (it used to freeze them almost every time)
+      const cpuHesi = type === 'hesi' && !o.human;
+      if (this.rng() < p * (o.human ? 0.6 : cpuHesi ? 0.72 : 1)) o.beatUntil = this.time + (0.2 + 0.45 * h * h) * (0.8 + 0.4 * this.rng()) * lateral * (1 - 0.5 * fade) * (o.human ? 0.7 : cpuHesi ? 0.8 : 1);
     }
     // nearby defenders guess wrong sometimes
     for (const o of this.actors) {

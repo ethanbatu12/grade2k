@@ -43,6 +43,8 @@ export async function startTeamGame(app, opts) {
   const isReplay = role === 'replay';
   const isClient = role === 'client' || isReplay;
   const mySlot = opts.mySlot;
+  const spectate = !!opts.spectate && role === 'local';   // watching two CPUs play (nobody is controlled)
+  const watch = isReplay || spectate;
   const teamName = (t) => opts.teamNames?.[t] || (t ? 'Red' : 'Blue');
 
   app.innerHTML = `<div class="game-root"><div class="loading">Loading court…</div></div>`;
@@ -75,7 +77,9 @@ export async function startTeamGame(app, opts) {
     brains = isClient ? [] : roster.filter(r => r.kind === 'cpu').map(r => ({ slot: r.slot, brain: new TeamBrain(sim, sim.actors[r.slot], { difficulty: cfg.diff || 'pro', match }) }));
   }
   newGame();
-  let me = () => sim.actors[mySlot];
+  // watching: the camera and HUD follow whoever has the ball
+  let focusI = mySlot;
+  let me = () => { if (spectate) { const i = sim.actors.findIndex(a => a.hasBall); if (i >= 0) focusI = i; return sim.actors[focusI]; } return sim.actors[mySlot]; };
   const myRow = roster[mySlot];
 
   // ---------- models ----------
@@ -88,7 +92,7 @@ export async function startTeamGame(app, opts) {
   });
   // Mixamo bodies (Settings → Mixamo): the game's own animations drive realistic Mixamo characters
   try {
-    if (await prepareMixamoBody({ players })) for (let i = 0; i < views.length; i++) await attachMixamoBody(views[i].char, players[i], { mine: i === mySlot && !isReplay, shadows: settings.shadows && players.length <= 4 });
+    if (await prepareMixamoBody({ players })) for (let i = 0; i < views.length; i++) await attachMixamoBody(views[i].char, players[i], { mine: i === mySlot && !watch, shadows: settings.shadows && players.length <= 4 });
   } catch (e) { console.warn('mixamo', e); }
   // name tags over teammates / opponents
   const tags = document.createElement('div'); tags.className = 'name-tags'; root.appendChild(tags);
@@ -99,7 +103,7 @@ export async function startTeamGame(app, opts) {
     const t = document.createElement('div'); t.className = `ntag t${r.team} ${i === mySlot ? 'me' : ''}`;
     const pn = passSlots.indexOf(i);
     if (pn >= 0) { const b = document.createElement('span'); b.className = 'pnum'; b.textContent = pn + 1; t.appendChild(b); }
-    t.appendChild(document.createTextNode(i === mySlot && !isReplay ? `YOU ${jersey(r)}`.trim() : jersey(r) + (r.name || displayName(r.build))));
+    t.appendChild(document.createTextNode(i === mySlot && !watch ? `YOU ${jersey(r)}`.trim() : jersey(r) + (r.name || displayName(r.build))));
     tags.appendChild(t); return t;
   });
   const ballMesh = new THREE.Mesh(new THREE.SphereGeometry(BALL.r, 32, 20), ballMaterial());
@@ -108,7 +112,7 @@ export async function startTeamGame(app, opts) {
   ballShadow.rotation.x = -Math.PI / 2; scene.add(ballShadow);
 
   // ---------- camera (same feel as the 1v1 camera) ----------
-  let camMode = 'follow', camYaw = me().facing, camPitch = 0.42, shiftLock = false, camInit = false;
+  let camMode = spectate ? 'broadcast' : 'follow', camYaw = me().facing, camPitch = 0.42, shiftLock = false, camInit = false;
   const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
   const dist = CAM_DIST[settings.cameraDistance] || CAM_DIST.default;
   function updateCamera(dt) {
@@ -375,11 +379,11 @@ export async function startTeamGame(app, opts) {
   // ---------- events → feedback ----------
   const showDetails = settings.showShotDetails;
   function feedback(events) {
-    const myId = isReplay ? '__replay__' : me().id;
+    const myId = watch ? '__replay__' : me().id;
     if (announcer && events.length) announcer.handle(events, announceState(events));
     for (const ev of events) {
       const mine = ev.actorId === myId;
-      const actorName = (id) => { const i = sim.actors.findIndex(a => a.id === id); return i === mySlot && !isReplay ? 'You' : (roster[i]?.name || displayName(roster[i]?.build || {})); };
+      const actorName = (id) => { const i = sim.actors.findIndex(a => a.id === id); return i === mySlot && !watch ? 'You' : (roster[i]?.name || displayName(roster[i]?.build || {})); };
       switch (ev.type) {
         case 'swish': { const net2 = nets[ev.hoopSide > 0 ? 1 : 0]; net2.userData.swish = 1; net2.userData.dirty = true; sfx.play('swish'); break; }
         case 'rim': case 'board': sfx.play(ev.type, ev); break;
@@ -432,7 +436,7 @@ export async function startTeamGame(app, opts) {
       const cmds = sim.actors.map((a, i) => {
         let c;
         const r = roster[i];
-        if (i === mySlot) { c = first ? myCmd : { ...myCmd, jump: false, finish: false, steal: false, move: null, pass: false, passTo: null }; }
+        if (i === mySlot && !spectate) { c = first ? myCmd : { ...myCmd, jump: false, finish: false, steal: false, move: null, pass: false, passTo: null }; }
         else if (r.kind === 'cpu') c = brains.find(b => b.slot === i).brain.poll(STEP);
         else {
           const rm = remote.get(i);
@@ -511,7 +515,7 @@ export async function startTeamGame(app, opts) {
   clientTick.applied = null;
 
   function tick(dt) {
-    let c = isReplay ? EMPTY_COMMAND() : myCommand();
+    let c = watch ? (spectate && myCommand(), EMPTY_COMMAND()) : myCommand();
     if (isReplay) replayTick(dt);
     const ms = isClient ? lastSnap?.m : matchState();
     // check ball: Shoot checks it in (and isn't a shot until you let go)
@@ -520,7 +524,7 @@ export async function startTeamGame(app, opts) {
     if (pendingOnce) { for (const k of ['jump', 'steal', 'pass', 'finish']) c[k] = c[k] || pendingOnce[k]; c.move = c.move || pendingOnce.move; if (c.passTo == null) c.passTo = pendingOnce.passTo; pendingOnce = null; }
     if (!isClient && acc + dt < STEP && (c.jump || c.steal || c.move || c.pass || c.finish)) pendingOnce = { jump: c.jump, steal: c.steal, move: c.move, pass: c.pass, passTo: c.passTo, finish: c.finish };
     if (paused) c = EMPTY_COMMAND();
-    if (isClient) clientTick(dt, c); else if (!paused) hostTick(dt, c);
+    if (isClient) clientTick(dt, c); else if (!paused && !skipping) hostTick(dt * (spectate ? watchSpeed : 1), c);
 
     // ---- draw ----
     sim.actors.forEach((a, i) => {
@@ -541,21 +545,21 @@ export async function startTeamGame(app, opts) {
     sim.actors.forEach((a, i) => {
       tmp.set(a.pos.x, a.pos.y + views[i].H * 1.12, a.pos.z).project(camera);
       const el = tagEls[i];
-      if (tmp.z > 1 || i === mySlot && camMode === 'follow') { el.style.display = 'none'; return; }
+      if (tmp.z > 1 || i === mySlot && camMode === 'follow' && !spectate) { el.style.display = 'none'; return; }
       el.style.display = ''; el.style.transform = `translate(${(tmp.x * 0.5 + 0.5) * window.innerWidth}px, ${(-tmp.y * 0.5 + 0.5) * window.innerHeight}px) translate(-50%, -100%)`;
       el.classList.toggle('ball', a.hasBall);
     });
     // HUD
     tmp.set(meA.pos.x, meA.pos.y + views[mySlot].H * 0.85, meA.pos.z).project(camera);
     const screen = tmp.z < 1 ? { x: (tmp.x * 0.5 + 0.5) * window.innerWidth, y: (-tmp.y * 0.5 + 0.5) * window.innerHeight } : null;
-    hud.updateMeter(meA.action, screen, dt);
+    hud.updateMeter(spectate ? null : meA.action, screen, dt);
     hud.setEnergy(meA.energy ?? 1);
     if (ms) {
       const myTeam = roster[mySlot].team, hs = ms.hud;
       hud.updateMatch({ you: opts.teamNames ? teamName(myTeam).toUpperCase() : `TEAM ${myTeam + 1}`, them: opts.teamNames ? teamName(1 - myTeam).toUpperCase() : `TEAM ${2 - myTeam}`, score: [hs.score[myTeam], hs.score[1 - myTeam]], label: hs.label, clock: hs.clock, possession: hs.possession === myTeam ? 0 : 1 });
       const mates = sim.actors.filter(a => a.team === myTeam);
       const holder = sim.actors.find(a => a.hasBall);
-      if (gameOver || isReplay) hud.setPrompt('');
+      if (gameOver || watch) hud.setPrompt('');
       else if (ms.wf === meA.id) hud.setPrompt(`Check ball — press <kbd>${pk('shoot')}</kbd> to check it`);
       else if (ms.phase === 'check') hud.setPrompt('Checking the ball…');
       else if (ms.phase === 'ft') hud.setPrompt(ms.ft === meA.id ? `Free throw — hold <kbd>${pk('shoot')}</kbd>, release in the green` : 'Free throws…');
@@ -573,6 +577,33 @@ export async function startTeamGame(app, opts) {
   }
   function frame(now) { if (!alive) return; raf = requestAnimationFrame(frame); const dt = Math.min(0.1, (now - last) / 1000); last = now; tick(dt); }
   raf = requestAnimationFrame(frame);
+  // ---------- watching: speed and skip ----------
+  let watchSpeed = 1, skipping = false;
+  if (spectate) {
+    hud.controls?.classList.add('hidden');   // nothing to control while watching
+    const bar = document.createElement('div'); bar.className = 'replay-bar watch-bar';
+    bar.innerHTML = `<span class="rb-tag">👀 WATCHING</span><b>${esc(opts.watchTitle || 'CPU game')}</b>
+      <span class="watch-speeds">${[1, 2, 4].map(x => `<button class="btn small ${x === 1 ? 'primary' : ''}" data-ws="${x}">${x}×</button>`).join('')}</span>
+      <button class="btn small" data-ws="skip">Skip to the end ⏭</button>`;
+    root.appendChild(bar);
+    bar.querySelectorAll('[data-ws]').forEach(b => b.onclick = async () => {
+      if (b.dataset.ws !== 'skip') { watchSpeed = +b.dataset.ws; bar.querySelectorAll('[data-ws]').forEach(x => x.classList.toggle('primary', x === b)); b.blur(); return; }
+      if (skipping || gameOver) return;
+      skipping = true; b.disabled = true; b.textContent = 'Finishing…';
+      const muted = announcer; announcer = null;
+      let n = 0;
+      while (!match.over && sim.time < 3600 && alive) {
+        const cmds = sim.actors.map((a, i) => match.canAct(a) ? brains.find(x => x.slot === i).brain.poll(STEP) : EMPTY_COMMAND());
+        sim.step(STEP, cmds); const ev = sim.drainEvents(); match.update(STEP, ev);
+        for (const e of ev) if (e.type === 'score') { const i = sim.actors.findIndex(a => a.id === e.actorId); if (i >= 0) lastScore = { slot: i, team: roster[i].team, t: sim.time, value: e.value }; }
+        if (++n % 3000 === 0) await new Promise(r => setTimeout(r, 0));
+      }
+      match.drainMessages(); announcer = muted; skipping = false; bar.remove();
+      if (!alive) return;
+      if (!match.over) { match.over = true; match.winner = match.score[0] >= match.score[1] ? 0 : 1; }
+      finish();
+    });
+  }
   if (opts.introHtml) {
     const intro = document.createElement('div'); intro.className = 'kotc-intro'; intro.innerHTML = opts.introHtml; root.appendChild(intro);
     setTimeout(() => intro.classList.add('out'), opts.introMs || 3400);

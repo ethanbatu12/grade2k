@@ -237,7 +237,7 @@ export async function renderKotcCourt(app) {
       <div class="panel" style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
         <div style="flex:1;min-width:220px"><b>${youUp ? `You're up: ${esc(nameOf(a === YOU ? b : a))}` : `Next: ${esc(nameOf(a))} vs ${esc(nameOf(b))}`}</b>
           <div class="muted" style="font-size:13px">Your run on this court: ${c.myRun || 0}/${c.order.length - 1} · CPU level ${TIER_NAME[ladderTier(c.base, rec.cpu_streak)]}${youUp ? '' : ` · you're ${youWait - 1}${['', 'st', 'nd', 'rd'][youWait - 1] || 'th'} in line`}</div></div>
-        ${youUp ? `<button class="btn primary" id="kplay">Play ${esc(nameOf(a === YOU ? b : a))}</button>` : `<button class="btn primary" id="ksim1" ${busy ? 'disabled' : ''}>Play out ${esc(displayName(byId(a)))} vs ${esc(displayName(byId(b)))}</button><button class="btn" id="ksimall" ${busy ? 'disabled' : ''}>Skip to my turn</button>`}
+        ${youUp ? `<button class="btn primary" id="kplay">Play ${esc(nameOf(a === YOU ? b : a))}</button>` : `<button class="btn primary" id="kwatch" ${busy ? 'disabled' : ''}>👀 Watch it</button><button class="btn" id="ksim1" ${busy ? 'disabled' : ''}>Instant result ${esc(displayName(byId(a)))} vs ${esc(displayName(byId(b)))}</button><button class="btn" id="ksimall" ${busy ? 'disabled' : ''}>Skip to my turn</button>`}
       </div>
       ${c.log.length ? `<div class="panel" style="margin-top:14px"><h2>Results</h2><table class="tbl"><tbody>${c.log.map(g => `<tr class="${g.winner === YOU || g.loser === YOU ? 'mine' : ''}"><td><b>${esc(nameOf(g.winner))}</b> beat ${esc(nameOf(g.loser))}</td><td class="num">${g.score[0]}–${g.score[1]}</td></tr>`).join('')}</tbody></table></div>` : ''}
     </div>`;
@@ -257,6 +257,10 @@ export async function renderKotcCourt(app) {
       applyCourtGame(c, w, l, [Math.max(...r.score), Math.min(...r.score)]);
       saveCourt(c);
     };
+    $('#kwatch', app)?.addEventListener('click', () => {
+      pendingCpu = { watch: [a, b], tier: ladderTier(c.base, rec.cpu_streak), court: true };
+      location.hash = `#/kotc/play/${Date.now().toString(36)}`;
+    });
     $('#ksim1', app)?.addEventListener('click', async () => { busy = true; draw(); await simOne(); busy = false; draw(); });
     $('#ksimall', app)?.addEventListener('click', async () => { busy = true; draw(); let guard = 0; while (!c.order.slice(0, 2).includes(YOU) && guard++ < 20) await simOne(); busy = false; draw(); });
   };
@@ -269,6 +273,7 @@ let pendingCpu = null;
 export async function renderKotcPlay(app) {
   const p = pendingCpu;
   if (!p) { location.hash = getCourt() ? '#/kotc/court' : '#/kotc/cpu'; return; }
+  if (p.watch) return watchCourtGame(app, p);
   const official = await loadOfficialPlayers();
   const opp = official.find(o => o.id === p.oppId), me = myBuild(p.myId);
   if (!opp || !me) { location.hash = '#/kotc/cpu'; return; }
@@ -297,6 +302,7 @@ export async function renderKotcPlay(app) {
         mode: 'cpu', me, opp, streakBefore: p.streak, tier: p.tier,
         save: { mode: 'cpu', opponent_id: opp.id, opponent_name: displayName(opp), difficulty: p.tier, player_id: p.myId },
         buttons: court ? [
+          ...(() => { const n = getCourt()?.order.slice(0, 2) || []; return n.length === 2 && !n.includes(YOU) ? [['watch', '👀 Watch the next game', () => { pendingCpu = { watch: n, tier: p.tier, court: true }; ctx.exit(`#/kotc/play/${Date.now().toString(36)}`); }]] : []; })(),
           ['court', 'Back to the court', () => ctx.exit('#/kotc/court')],
           ['menu', 'King of the Court menu', () => ctx.exit('#/kotc')],
         ] : [
@@ -312,6 +318,52 @@ export async function renderKotcPlay(app) {
     const r = await loadRecord(); pendingCpu = { ...p, streak: r.cpu_streak, tier: ladderTier(p.base, r.cpu_streak) };
     location.hash = `#/kotc/play/${Date.now().toString(36)}`;
   }
+}
+
+/** Watch a CPU vs CPU game on your court (the real 3D game — both sides played by the CPU). */
+async function watchCourtGame(app, p) {
+  const official = await loadOfficialPlayers();
+  const [ia, ib] = p.watch, A = official.find(o => o.id === ia), B = official.find(o => o.id === ib);
+  if (!A || !B || !getCourt()) { location.hash = '#/kotc/court'; return; }
+  const level = 6 + TIERS.indexOf(p.tier) * 12;
+  const mk = (o) => ({ ...structuredClone(o), pkgs: cpuPackages(o.attributes, level) });
+  const roster = [A, B].map((o, k) => ({ slot: k, team: k, kind: 'cpu', name: displayName(o), build: mk(o) }));
+  const { startTeamGame } = await import('../game/teamgame.js');
+  return startTeamGame(app, {
+    mode: '1v1', roster, mySlot: 0, role: 'local', net: null, spectate: true, skipLocalStats: true,
+    config: { to: 11, diff: p.tier, kotc: true }, matchKey: `kotc-watch-${Date.now().toString(36)}`,
+    teamNames: [displayName(A), displayName(B)], watchTitle: `${displayName(A)} vs ${displayName(B)}`,
+    hint: 'Watching the court · C changes the camera · Esc to pause',
+    introHtml: matchupHtml(A, B, { left: 'On the court', right: 'Challenger' }),
+    onExit: (to) => { location.hash = to || '#/kotc/court'; },
+    onEnd: (m, ctx) => {
+      const c = getCourt();
+      const w = m.winner === 0 ? ia : ib, l = w === ia ? ib : ia;
+      if (c && c.order[0] === ia && c.order[1] === ib) { applyCourtGame(c, w, l, [Math.max(...m.score), Math.min(...m.score)]); saveCourt(c); }
+      const next = c?.order.slice(0, 2) || [];
+      const nextIsCpu = next.length === 2 && !next.includes(YOU);
+      const nm = (id) => displayName(official.find(o => o.id === id) || { name: '?' });
+      const el = document.createElement('div'); el.className = 'kotc-end'; ctx.root.appendChild(el);
+      el.innerHTML = `<div class="kotc-end-card">
+        <h1>${esc(nm(w))} wins</h1>
+        <div class="kotc-final">${Math.max(...m.score)} <span>–</span> ${Math.min(...m.score)}</div>
+        <p class="muted" style="margin:0 0 12px">${esc(nm(w))} stays on · ${esc(nm(l))} goes to the back of the line</p>
+        <p style="margin:0 0 4px"><b>Up next:</b> ${next.includes(YOU) ? `you vs ${esc(nm(next.find(x => x !== YOU)))}` : `${esc(nm(next[0]))} vs ${esc(nm(next[1]))}`}</p>
+        <div class="kotc-end-btns">
+          ${nextIsCpu ? '<button class="btn primary" data-k="watch">👀 Watch the next game</button>' : ''}
+          ${next.includes(YOU) ? '<button class="btn primary" data-k="play">Play your game</button>' : ''}
+          <button class="btn" data-k="court">Back to the court</button>
+        </div></div>`;
+      el.querySelector('[data-k="watch"]')?.addEventListener('click', () => { pendingCpu = { ...p, watch: next }; ctx.exit(`#/kotc/play/${Date.now().toString(36)}`); });
+      el.querySelector('[data-k="play"]')?.addEventListener('click', async () => {
+        const rec = await loadRecord(), opp = next.find(x => x !== YOU);
+        pendingCpu = { myId: c.myId, oppId: opp, base: c.base, tier: ladderTier(c.base, rec.cpu_streak), streak: rec.cpu_streak, court: true };
+        ctx.exit(`#/kotc/play/${Date.now().toString(36)}`);
+      });
+      el.querySelector('[data-k="court"]').addEventListener('click', () => ctx.exit('#/kotc/court'));
+      return true;
+    },
+  });
 }
 
 function matchupHtml(a, b, sub = {}) {
