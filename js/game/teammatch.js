@@ -40,7 +40,7 @@ class Rules {
     return defs[Math.max(0, offs.indexOf(off))] || defs[0];
   }
   /** The score is always the sum of the players' points (so it can never drift from the box score). */
-  syncScore() { this.score = [0, 1].map(t => this.team(t).reduce((s, a) => s + (a.stats.pts || 0), 0)); }
+  syncScore() { const k = this.sim.kotc ? 'kotcPts' : 'pts'; this.score = [0, 1].map(t => this.team(t).reduce((s, a) => s + (a.stats[k] || 0), 0)); }
   turnover(a, kind) { if (a) a.stats.tov = (a.stats.tov || 0) + 1; this.say(MSG[kind] || kind, a && this.humans.has(a.id) ? 'bad' : 'info'); }
 }
 
@@ -58,7 +58,7 @@ export class HalfCourtTeamMatch extends Rules {
     sim.halfCourt = true; sim.attack = null; sim.deadBallOnScore = true; sim.violations = true; sim.fouls = false;
     this.check(firstBall, null, 'Check ball');
   }
-  get label() { return `FIRST TO ${this.to} · WIN BY 2`; }
+  get label() { return this.sim.kotc ? `KING OF THE COURT · TO ${this.to} · WIN BY 2` : `FIRST TO ${this.to} · WIN BY 2`; }
   mustClear(team) { return this.clearTeam === team; }
   get waitingFor() { return this.phase === 'check' && !this.toss ? this.checker : null; }
 
@@ -120,7 +120,7 @@ export class HalfCourtTeamMatch extends Rules {
       const a = e.actorId != null ? this.sim.actorById(e.actorId) : null;
       if (e.type === 'score' && a) {
         if (this.clearTeam === a.team) {
-          const s = a.stats; s.pts -= e.value; s.fgm--; if (e.value === 3) s.tpm--; if (e.kind === 'dunk') s.dunks--; if (e.kind === 'layup') s.layups--;
+          const s = a.stats; s.pts -= e.value; s.kotcPts = (s.kotcPts || 0) - (e.kotcValue || 0); s.fgm--; if (e.value === 3) s.tpm--; if (e.kind === 'dunk') s.dunks--; if (e.kind === 'layup') s.layups--;
           this.deadBall(1 - a.team, 1.1, 'No basket — take it back past the arc first!');
           return;
         }

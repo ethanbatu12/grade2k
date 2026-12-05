@@ -9,6 +9,7 @@ import { playerCard, esc, bindNav } from './common.js';
 const ITEMS = [
   { label: 'Play Now',              nav: '#/play' },
   { label: 'MyCareer',              nav: '#/career' },
+  { label: '👑 King of the Court',  nav: '#/kotc' },
   { label: 'Play Online',           nav: '#/online' },
   { label: 'Friends',               nav: '#/friends', online: true, signedIn: true },
   { label: 'MyPLAYER',              nav: '#/myplayer' },

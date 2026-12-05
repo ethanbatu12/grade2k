@@ -157,7 +157,8 @@ export async function renderLobby(app, m) {
     if (existing && existing.code === code) room = existing;
     else {
       room = await joinRoom(code, { name: myName(), userId: getSyncUser()?.id || null, team: 0, ready: false, host: !!intent.host,
-        playerId: pid, build: myBuild(pid), cfg: intent.host ? { mode: intent.mode || '1v1', to: 11, quarterLen: 150, diff: 'pro', cpuFill: true } : null });
+        playerId: pid, build: myBuild(pid), cfg: intent.host ? (intent.kotc ? { mode: '1v1', to: 11, quarterLen: 150, diff: 'pro', cpuFill: false, kotc: true, line: [], king: null, kingStreak: 0 }
+          : { mode: intent.mode || '1v1', to: 11, quarterLen: 150, diff: 'pro', cpuFill: true }) : null });
       sessionStorage.removeItem('grade2k.roomIntent');
     }
   } catch (e) {
@@ -171,10 +172,10 @@ export async function renderLobby(app, m) {
       // wait a moment for the host to show up, then make sure there's room for me
       for (let i = 0; i < 8 && !room.host(); i++) await new Promise(r => setTimeout(r, 300));
       const host = room.host(), others = room.members().filter(x => x.cid !== room.cid);
-      const n = MODES[host?.cfg?.mode] || 1;
+      const n = MODES[host?.cfg?.mode] || 1, kotcRoom = !!host?.cfg?.kotc;
       const why = !host ? 'The host left — this match is closed.'
-        : host.playing ? 'That game already started. Ask your friend to invite you again after it ends.'
-        : others.length >= n * 2 ? `That ${host.cfg?.mode || ''} match is full.` : null;
+        : host.playing && !kotcRoom ? 'That game already started. Ask your friend to invite you again after it ends.'
+        : others.length >= (kotcRoom ? 8 : n * 2) ? (kotcRoom ? 'That court is full (8 players).' : `That ${host.cfg?.mode || ''} match is full.`) : null;
       if (why) {
         await room.leave();
         app.innerHTML = `<div class="screen">${topbar(`Room ${code}`)}<div class="panel empty"><h2>Can't join</h2><p class="muted">${esc(why)}</p><button class="btn" data-nav="#/online">Back</button> <button class="btn" data-nav="#/friends">Friends</button></div></div>`;
@@ -193,6 +194,7 @@ export async function renderLobby(app, m) {
   let offChat = null, typed = null;
   const draw = () => {
     if (!alive) return;
+    if (cfgOf().kotc) return drawCourt();
     const ms = room.members(), cfg = cfgOf(), n = MODES[cfg.mode] || 1, host = room.host(), iAmHost = room.isHost();
     const team = (t) => ms.filter(x => x.team === t);
     const humansReady = ms.length > 0 && ms.every(x => x.ready || x.host);
@@ -256,8 +258,52 @@ export async function renderLobby(app, m) {
     ci?.addEventListener('blur', () => { if (typed) typed.f = false; });
     $('#chat form', app)?.addEventListener('submit', () => { typed = null; });
   };
+  // King of the Court: winner stays on, the loser goes to the back of the line, everyone else waits their turn
+  const courtOrder = () => { const ms = room.members(), cfg = cfgOf(); const line = (cfg.line || []).filter(c => ms.some(x => x.cid === c)); for (const x of ms) if (!line.includes(x.cid)) line.push(x.cid); if (cfg.king && line.includes(cfg.king)) { line.splice(line.indexOf(cfg.king), 1); line.unshift(cfg.king); } return line.map(c => ms.find(x => x.cid === c)); };
+  const drawCourt = () => {
+    const order = courtOrder(), cfg = cfgOf(), host = room.host(), iAmHost = room.isHost();
+    const [a, b] = order, rest = order.slice(2);
+    const ready = (x) => x && (x.ready || x.host);
+    const canStart = iAmHost && order.length >= 2 && ready(a) && ready(b) && !cfg.live;
+    const kingIsA = a && cfg.king === a.cid;
+    const card = (x, tag) => { if (!x) return `<div class="lobby-player empty">Waiting for a challenger…</div>`; const bd = x.build || {}, o = bd.attributes ? calcOverall(bd.attributes, bd.position) : '?';
+      return `<div class="lobby-player ${x.cid === room.cid ? 'me' : ''}"><div style="flex:1;min-width:0"><b>${tag ? tag + ' ' : ''}${esc(x.name || 'Player')}</b>${x.host ? ' <span class="pill" style="background:var(--accent);color:#160800">HOST</span>' : ''}
+        <div class="muted" style="font-size:12px">${esc(displayName(bd))} · ${esc(bd.position || '')} · <span style="color:${ovrColor(o)}">${o} OVR</span>${x.userId ? '' : ' · guest'}</div></div>
+        <span class="pill ${ready(x) ? '' : 'soon'}" style="${ready(x) ? 'background:#16a34a;color:#fff' : ''}">${x.host ? 'Host' : x.ready ? 'Ready' : 'Not ready'}</span></div>`; };
+    app.innerHTML = `
+    <div class="screen kotc">
+      ${topbar(`👑 Court ${code}`, `${getSyncUser() ? '<button class="btn small primary" id="invite">+ Invite friends</button> ' : ''}<button class="btn small" id="leave">Leave court</button>`)}
+      <div class="panel"><div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+        <div><div class="muted" style="font-size:12px">ROOM CODE</div><div class="room-code">${code}</div></div>
+        <div style="flex:1;min-width:240px"><div class="muted" style="font-size:12px">INVITE LINK</div><div style="display:flex;gap:6px"><input class="input" id="link" readonly value="${esc(link)}"><button class="btn small" id="copy">Copy</button></div></div>
+        <div><div class="muted" style="font-size:12px">KING OF THE COURT</div><b>1v1 · to 11 · win by 2 · 1s and 2s</b></div></div></div>
+      ${cfg.live ? `<div class="panel" style="margin-top:14px"><b>🏀 Game on: ${esc(cfg.live.a)} vs ${esc(cfg.live.b)}</b> <span class="muted">— the winner stays on; you'll be called up when it's your turn.</span></div>` : ''}
+      <div class="two-col" style="margin-top:14px">
+        <div class="panel"><h2>${kingIsA ? '👑 The King' : 'On the court'}</h2>${card(a, kingIsA ? '👑' : '')}${kingIsA && cfg.kingStreak ? `<p class="muted" style="font-size:13px;margin:6px 0 0">${cfg.kingStreak} straight win${cfg.kingStreak === 1 ? '' : 's'} on this court</p>` : ''}</div>
+        <div class="panel"><h2>Challenger — up next</h2>${card(b, '⚔️')}</div>
+      </div>
+      <div class="panel" style="margin-top:14px"><h2>The line <span class="muted" style="font-size:14px">${rest.length} waiting · up to 8 on a court</span></h2>${rest.length ? rest.map((x, i) => card(x, `${i + 1}.`)).join('') : '<p class="muted" style="margin:0">Nobody waiting — invite more friends.</p>'}</div>
+      <div class="panel lobby-chat" id="chat" style="margin-top:14px"></div>
+      <div class="panel" style="margin-top:14px"><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+        ${iAmHost ? '' : `<button class="btn ${room.me().ready ? '' : 'primary'}" id="ready">${room.me().ready ? 'Not ready' : 'Ready'}</button>`}
+        ${iAmHost ? `<button class="btn primary" id="start" ${canStart ? '' : 'disabled'}>Start: ${esc(a?.name || '—')} vs ${esc(b?.name || '—')}</button>` : `<span class="muted">The host starts each game.</span>`}
+      </div><p class="muted" style="font-size:12px;margin:10px 0 0">${order.length < 2 ? 'Waiting for a second player.' : !(ready(a) && ready(b)) ? 'The two players up have to press Ready.' : 'Ready to go.'} Winner stays on; the loser goes to the back of the line.</p></div>
+    </div>`;
+    bindNav(app);
+    $('#copy', app).onclick = () => { navigator.clipboard?.writeText(link).then(() => toast('Invite link copied'), () => { $('#link', app).select(); toast('Press Cmd+C to copy'); }); };
+    $('#leave', app).onclick = async () => { await room.leave(); location.hash = '#/kotc'; };
+    $('#invite', app)?.addEventListener('click', () => import('./social.js').then(m => m.inviteFriendsModal(code, 'King of the Court')));
+    $('#ready', app)?.addEventListener('click', () => room.setMe({ ready: !room.me().ready }));
+    $('#start', app)?.addEventListener('click', () => hostStart(room, [a, b]));
+    offChat?.(); offChat = mountLobbyChat($('#chat', app), room);
+  };
+  const offResult = room.on('lobby', (msg) => { if (msg?.kotcResult && room.isHost()) applyCourtResult(room, msg.kotcResult); });
   const offMembers = room.on('members', draw);
-  const offStart = room.on('start', (g) => { room.game = g; location.hash = '#/online/play'; });
+  const offStart = room.on('start', (g) => {
+    room.game = g;
+    if (g.config?.kotc && !g.roster.some(r => r.cid === room.cid)) { draw(); return; }   // not your turn yet: wait in the line
+    location.hash = '#/online/play';
+  });
   const offLeft = room.on('left', (msg) => { if (msg.host && !room.isHost()) { toast('The host closed the room'); room.leave(); location.hash = '#/online'; } });
   // the host's tab closed or lost connection (no "left" message): give it a few seconds, then close the lobby
   let noHostT = null;
@@ -266,11 +312,12 @@ export async function renderLobby(app, m) {
     if (!noHostT) noHostT = setTimeout(() => { if (alive && !room.host()) { toast('The host left — the lobby closed'); room.leave(); location.hash = '#/online'; } }, 5000);
   });
   draw();
-  return () => { alive = false; clearTimeout(noHostT); offChat?.(); offMembers(); offStart(); offLeft(); offHostWatch(); };
+  return () => { alive = false; clearTimeout(noHostT); offChat?.(); offResult(); offMembers(); offStart(); offLeft(); offHostWatch(); };
 }
 
-async function hostStart(room) {
+async function hostStart(room, pair = null) {
   const cfg = room.me().cfg, n = MODES[cfg.mode];
+  if (cfg.kotc && pair) return hostStartCourt(room, cfg, pair);
   const { makeCpuPlayer } = await import('../game/game.js');
   const ms = room.members();
   // nobody brings their own ratings online: everyone plays with the official ratings saved on the server
@@ -300,6 +347,34 @@ async function hostStart(room) {
   location.hash = '#/online/play';
 }
 
+/** Room host: a court game ended — the winner is King (streak +1 if he already was), the loser goes to the back. */
+export function applyCourtResult(room, r) {
+  const cfg = room.me().cfg || {};
+  if (!cfg.kotc || (cfg.lastResult && cfg.lastResult === r.matchKey)) return;
+  const line = (cfg.line?.length ? cfg.line : room.members().map(x => x.cid)).filter(c => c !== r.winner && c !== r.loser);
+  room.setMe({ playing: false, cfg: { ...cfg, king: r.winner, kingName: r.winnerName, kingStreak: cfg.king === r.winner ? (cfg.kingStreak || 0) + 1 : 1,
+    line: [r.winner, ...line, r.loser], live: null, lastResult: r.matchKey } });
+}
+
+async function hostStartCourt(room, cfg, pair) {
+  // everyone plays with the official ratings saved online (guests: 60 across the board) — same as every online game
+  const official = await officialRatingsFor(pair.map(x => x.playerId).filter(Boolean)).catch(() => null);
+  const fix = (h) => {
+    if (!official || !h.build) return h.build;
+    const row = official.find(r => r.id === h.playerId && (!h.userId || r.user_id === h.userId || r.user_id === OWNER_USER_ID));
+    const attributes = row ? { ...h.build.attributes, ...row.attributes } : Object.fromEntries(Object.keys(h.build.attributes || {}).map(k => [k, 60]));
+    return { ...h.build, attributes, position: row?.position || h.build.position, overall: calcOverall(attributes, row?.position || h.build.position) };
+  };
+  const roster = pair.map((h, i) => ({ slot: i, team: i, kind: 'human', cid: h.cid, name: h.name, userId: h.userId || null, playerId: h.playerId, build: fix(h) }));
+  const hostPlays = roster.some(r => r.cid === room.cid);
+  const game = { mode: '1v1', roster, config: { to: 11, diff: cfg.diff, kotc: true }, matchKey: `kotc-${room.code}-${Date.now().toString(36)}`,
+    simHost: hostPlays ? room.cid : roster[0].cid };   // one of the two players runs the game
+  room.game = game;
+  await room.setMe({ playing: hostPlays, cfg: { ...cfg, live: { a: pair[0].name, b: pair[1].name, at: Date.now() } } });
+  await room.send('start', game);
+  if (hostPlays) location.hash = '#/online/play';
+}
+
 // ---------------- the match ----------------
 export async function renderOnlineGame(app) {
   const room = currentRoom();
@@ -308,9 +383,14 @@ export async function renderOnlineGame(app) {
   const isLocal = !!localGame;
   const mySlot = isLocal ? 0 : g.roster.findIndex(r => r.cid === room.cid);
   if (mySlot < 0) { toast('This game started without you'); location.hash = room ? `#/room/${room.code}` : '#/online'; return; }
-  const role = isLocal ? 'local' : room.isHost() ? 'host' : 'client';
+  const role = isLocal ? 'local' : g.simHost ? (g.simHost === room.cid ? 'host' : 'client') : room.isHost() ? 'host' : 'client';
   const me = g.roster[mySlot];
   // signed in: tell the server I'm in this match (so the host's result can count for me)
+  if (g.config?.kotc && !isLocal) {
+    const [{ startTeamGame }, { kotcOnlineOpts }] = await Promise.all([import('../game/teamgame.js'), import('./kotc.js')]);
+    return startTeamGame(app, { ...g, mySlot, role, net: room, ...kotcOnlineOpts(room, g, mySlot),
+      onExit: (to) => { if (room.isHost()) room.setMe({ playing: false }); location.hash = to || `#/room/${room.code}`; } });
+  }
   if (getSyncUser() && me.playerId && !isLocal && !me.build?.official) { flushNow().then(() => joinOnlineMatch(g.matchKey, me.playerId, me.team)).catch(e => console.warn('join match', e)); }
   const { startTeamGame } = await import('../game/teamgame.js');
   return startTeamGame(app, {

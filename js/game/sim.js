@@ -43,6 +43,7 @@ export class GameSim {
     this.halfCourt = halfCourt; // 1v1: everyone attacks the right-hand hoop and stays on that half
     this.attack = null;         // full court: { [team]: +1 | -1 } = which hoop each team attacks (set by the rules)
     this.violations = false;    // travel / double dribble are called (team + online games)
+    this.kotc = false;          // King of the Court scoring: 1 inside the arc, 2 outside (kept apart from the box score)
     this.fouls = false;         // reach-in and shooting fouls are called (5v5)
     this.rng = rng;
     this.time = 0;
@@ -317,6 +318,7 @@ export class GameSim {
         a.vel.y = Math.sqrt(2 * GRAVITY * prof.maxJump * (0.58 + 0.12 * Math.min(1, (a.data.attributes.block ?? 60) / 100)));
         a.contestJump = true;
       }
+      a.jumpV0 = a.vel.y;
       this.emit('jump', { actorId: a.id });
     }
 
@@ -340,7 +342,7 @@ export class GameSim {
     // with the ball: speed-with-ball AND handles — a shaky dribbler can't run with it (~71% of top speed for a
     // 20/20 handler, ~106% for 99/99), and nobody is faster with the ball than without it
     const rate = a.hasBall ? Math.min(freeRate * 0.98, 0.62 + 0.0032 * (at.speedWithBall ?? 60) + 0.0012 * (at.ballHandle ?? 60))
-      : a.defending ? (0.76 + 0.002 * ((at.speed ?? 60) + (at.perimeterDefense ?? 60))) * (a.human ? 1.07 : 1)
+      : a.defending ? (0.76 + 0.002 * ((at.speed ?? 60) + (at.perimeterDefense ?? 60))) * (a.human ? 1.12 : 1)
       : freeRate;
     // defense: in stance you slide at full speed with your hands out, and a ball handler right in front of
     // you (between him and the rim) is slowed down — better defenders slow him more; dribble moves beat it
@@ -353,7 +355,10 @@ export class GameSim {
         const ox = o.pos.x - a.pos.x, oz = o.pos.z - a.pos.z, d = len2(ox, oz);
         if (d > 1.6 || (ox * hx + oz * hz) / (d * hl || 1) < 0.2) continue; // close and in front
         const edge = ((o.data.attributes.perimeterDefense ?? 60) - (a.data.attributes.ballHandle ?? 60)) / 100;
-        contain = Math.min(contain, Math.max(0.5, Math.min(0.8, 0.64 - edge * 0.3 + (d - 0.9) * 0.12 - (o.human ? 0.05 : 0))));
+        // a quicker ball handler gets out of the slowdown more (speed with ball vs the defender's speed) — a real
+        // edge, not a free pass: ±20 speed is worth about ±7% of your speed while he's in front of you
+        const quick = ((a.data.attributes.speedWithBall ?? 60) - (o.data.attributes.speed ?? 60)) / 100;
+        contain = Math.min(contain, Math.max(0.5, Math.min(0.88, 0.64 - edge * 0.3 + quick * 0.35 + (d - 0.9) * 0.12 - (o.human ? 0.08 : 0))));
       }
     }
     a.contained = contain < 1;
@@ -688,7 +693,7 @@ export class GameSim {
       let timing;
       if (!o.onGround) {
         // in the air: best right at the top of his jump (vertical speed ~0), worse rising or coming down
-        const v0 = Math.sqrt(2 * GRAVITY * Math.max(0.2, o.prof.maxJump));
+        const v0 = o.jumpV0 || Math.sqrt(2 * GRAVITY * Math.max(0.2, o.prof.maxJump));
         const peak = 1 - Math.min(1, Math.abs(o.vel.y) / v0);
         const handsUp = (o.pos.y + o.prof.reach) >= HOOP.rimY - 0.1 ? 1 : 0.7; // can he even get up there?
         timing = (0.45 + 0.55 * peak * peak) * handsUp;
@@ -697,16 +702,34 @@ export class GameSim {
       const q = Math.max(0, Math.min(1, (((at.interiorDefense ?? 60) + (at.block ?? 60)) / 2 - 35) / 60));
       c = Math.max(c, close * timing * (0.55 + 0.45 * q));
     }
-    return Math.min(1, c * (1 - 0.35 * (a.action?.dq || 0)));
+    // great dunkers power through: a contest hurts a top dunker about half as much as a weak one
+    return Math.min(1, c * (1.15 - 0.65 * (a.action?.dq || 0)));
+  }
+
+  /** 1 when a person (not the CPU) meets this finish at the top of a well-timed jump right there, else 0. */
+  _timedByPerson(a) {
+    for (const o of this.actors) {
+      if (o.team === a.team || !o.human || o.onGround) continue;
+      const pk = 1 - Math.min(1, Math.abs(o.vel.y) / (o.jumpV0 || 4));
+      if (pk > 0.7 && Math.hypot(o.pos.x - a.pos.x, o.pos.z - a.pos.z) < 1.3) return 1;
+    }
+    return 0;
   }
 
   _releaseFinish(a) {
     const act = a.action;
     if (act.type === 'dunk') {
       // perfect contest ≈ cuts the chance to about a quarter · hands up on the floor ≈ -10% · a step away ≈ a few %
-      const contest = this._dunkContest(a);
+      const contest = Math.min(1, this._dunkContest(a) + this._timedByPerson(a) * 0.35);
       act.contest = contest;
       act.chance = Math.max(0.05, act.chance * (1 - 0.78 * contest));
+    } else if (act.type === 'layup') {
+      // a defender who meets the layup at the rim with a well-timed jump makes it much harder (on top of
+      // the contest when the drive started); good finishers handle it better
+      const contest = Math.min(1, this._dunkContest(a) + this._timedByPerson(a) * 0.5);
+      const fin = Math.max(0, Math.min(1, ((len2(a.vel.x, a.vel.z) > 2 ? a.data.attributes.drivingLayup : a.data.attributes.closeShot) ?? 60) / 100));
+      act.contest = contest;
+      act.chance = Math.max(0.05, act.chance * (1 - (0.95 - 0.35 * fin) * contest));
     }
     const make = this.rng() < act.chance;
     const h = act.hoop;
@@ -714,10 +737,14 @@ export class GameSim {
     let vel;
     if (act.type === 'dunk') {
       // ball is already over the rim: push it down through (or off the front rim on a miss)
-      const tx = make ? h.x : h.x - h.side * (HOOP.rimR + 0.02);
-      const tz = make ? h.z : h.z + (this.rng() - 0.5) * 0.2;
-      vel = { x: (tx - from.x) * 6, y: make ? -5.5 : -2.5, z: (tz - from.z) * 6 };
-      if (!make) vel.y = 1.5; // rattles out
+      if (make) vel = { x: (h.x - from.x) * 6, y: -5.5, z: (h.z - from.z) * 6 };
+      else {
+        // missed: it clanks off the back of the rim and kicks back out toward the dunker (not a roll-in)
+        const ox = from.x - h.x, oz = from.z - h.z, ol = Math.hypot(ox, oz) || 1, sd = (this.rng() - 0.5) * 0.8;
+        // start it just outside the front of the rim (the hand is over the hoop; from there it'd drop in)
+        from.x = h.x + ox / ol * (HOOP.rimR + BALL.r + 0.06); from.z = h.z + oz / ol * (HOOP.rimR + BALL.r + 0.06); from.y = Math.max(from.y, HOOP.rimY + 0.12);
+        vel = { x: (ox / ol) * 2.6 - (oz / ol) * sd, y: 2.4, z: (oz / ol) * 2.6 + (ox / ol) * sd };
+      }
       this.emit('dunk', { actorId: a.id, make });
     } else {
       const to = aimPoint(h, from, make, 0, this.rng);
@@ -916,7 +943,7 @@ export class GameSim {
       const pd = o.data.attributes.perimeterDefense ?? 60;
       const lateral = type === 'cross' || type === 'btl' ? 1 : type === 'hesi' || type === 'spin' ? 0.9 : type === 'btb' ? 0.8 : 0.6;
       const p = Math.max(0.08, Math.min(0.85, (0.12 + (at.ballHandle - pd) * 0.008 + h * h * 0.6 + Math.min(chain, 2) * 0.05 - fade * 0.7) * lateral));
-      if (this.rng() < p * (o.human ? 0.7 : 1)) o.beatUntil = this.time + (0.2 + 0.45 * h * h) * (0.8 + 0.4 * this.rng()) * lateral * (1 - 0.5 * fade) * (o.human ? 0.8 : 1);
+      if (this.rng() < p * (o.human ? 0.6 : 1)) o.beatUntil = this.time + (0.2 + 0.45 * h * h) * (0.8 + 0.4 * this.rng()) * lateral * (1 - 0.5 * fade) * (o.human ? 0.7 : 1);
     }
     // nearby defenders guess wrong sometimes
     for (const o of this.actors) {
@@ -1035,12 +1062,16 @@ export class GameSim {
         // catching a pass: the target reaches for it; defenders only pick it off if it comes right at them
         // rebound jump (Space): hands up in the air = longer reach, higher grab, and you win close battles
         const boarding = !b.pass && a.reboundUntil > this.time && !a.onGround;
+        // a person can't read the bounce like the CPU does (perfect position + jump timing): on rebounds / loose
+        // balls they get a longer grab and their hands count as up, and they win more of the close battles
+        const assist = a.human && !b.pass ? 1 : 0;
         const reachR = (0.55 + (rb ?? 60) * 0.0025) * (b.pass && a.team !== b.pass.team ? 0.7 + (a.data.attributes.steal ?? 60) * 0.003 : 1) + (b.pass && b.pass.to === a.id ? 0.35 : 0)
-          + (boarding ? 0.12 + (a.reboundSkill - 60) * 0.003 : 0);
+          + (boarding ? 0.12 + (a.reboundSkill - 60) * 0.003 : 0) + assist * 0.15;
         const dh = len2(b.pos.x - a.pos.x, b.pos.z - a.pos.z);
-        const top = a.pos.y + a.prof.reach + 0.05 + (boarding ? 0.12 : 0);
+        // (a person's hands count as up there for the rebound — most of a jump's reach — even when Space was late)
+        const top = a.pos.y + a.prof.reach + 0.05 + (boarding ? 0.12 : 0) + (assist && a.onGround ? a.prof.maxJump * 0.45 : assist * 0.15);
         if (dh < reachR && b.pos.y < top && b.pos.y > a.pos.y - 0.1) {
-          const score = (reachR - dh) + (rb ?? 60) * 0.004 + this.rng() * 0.15 + (b.pass && b.pass.to === a.id ? 0.6 : 0) + (boarding ? 0.1 : 0);
+          const score = (reachR - dh) + (rb ?? 60) * 0.004 + this.rng() * 0.15 + (b.pass && b.pass.to === a.id ? 0.6 : 0) + (boarding ? 0.1 : 0) + assist * 0.04;
           if (score > bestScore) { best = a; bestScore = score; }
         }
       }
@@ -1072,6 +1103,9 @@ export class GameSim {
         const s = a.stats;
         const v = b.shot.value;
         s.pts += v;
+        // King of the Court counts 1s and 2s; the normal box score (2s and 3s) stays as it is for career stats
+        const kv = b.shot.kind === 'ft' ? 1 : v === 3 ? 2 : 1;
+        s.kotcPts = (s.kotcPts || 0) + kv;
         if (this.deadBallOnScore) b.dead = true; // 1v1: made basket = dead ball, nobody can grab it
         if (b.shot.kind === 'ft') s.ftm++; else { s.fgm++; if (v === 3) s.tpm++; }
         if (b.shot.kind === 'dunk') s.dunks++;
@@ -1079,7 +1113,7 @@ export class GameSim {
         const helper = b.shot.assistBy && b.shot.kind !== 'ft' ? this.actorById(b.shot.assistBy) : null;
         if (helper && helper.team === a.team) { helper.stats.ast++; this.emit('assist', { actorId: helper.id, to: a.id }); }
         s.streak++; s.bestStreak = Math.max(s.bestStreak, s.streak);
-        this.emit('score', { actorId: a.id, value: v, kind: b.shot.kind, pkg: b.shot.pkg, green: b.shot.green, streak: s.streak, dist: b.shot.dist, assistBy: helper && helper.team === a.team ? helper.id : null });
+        this.emit('score', { actorId: a.id, value: v, kotcValue: kv, kind: b.shot.kind, pkg: b.shot.pkg, green: b.shot.green, streak: s.streak, dist: b.shot.dist, assistBy: helper && helper.team === a.team ? helper.id : null });
       }
       this.emit('swish', { hoopSide: data.hoop.side });
       return;
@@ -1227,7 +1261,11 @@ export class GameSim {
       const dx = o.pos.x - shooter.pos.x, dz = o.pos.z - shooter.pos.z, d = Math.hypot(dx, dz);
       if (d > 1.35) continue;
       const hx = hoop.x - shooter.pos.x, hz = hoop.z - shooter.pos.z, hl = Math.hypot(hx, hz) || 1;
-      if ((dx * hx + dz * hz) / ((d || 1) * hl) < 0.15) continue; // must be between shooter and rim
+      // must be between shooter and rim — except on a layup / dunk, which you can also meet from the side or chase
+      // down from behind when you're right there (a little harder)
+      const between = (dx * hx + dz * hz) / ((d || 1) * hl) >= 0.15;
+      const finishing = shooter.action && (shooter.action.type === 'layup' || shooter.action.type === 'dunk');
+      if (!between && !(finishing && d < 1.0)) continue;
       const hand = o.pos.y + o.prof.reach + 0.1;
       const over = hand - from.y;
       const airborne = !o.onGround;
@@ -1235,10 +1273,13 @@ export class GameSim {
       let p = 0.04 + (o.data.attributes.block - 50) * 0.004 + Math.min(0.3, over) * 0.6 + (1.35 - d) * 0.08;
       if (airborne) {
         // timing: jumping so you're near the top of your jump as they let it go is a big bonus
-        const apex = 1 - Math.min(1, Math.abs(o.vel.y) / Math.sqrt(2 * GRAVITY * o.prof.maxJump));
-        p *= 0.3 + 0.9 * apex * apex; // badly timed jumps barely bother it
+        const v0 = o.jumpV0 || Math.sqrt(2 * GRAVITY * o.prof.maxJump);
+        const apex = 1 - Math.min(1, Math.abs(o.vel.y) / v0);
+        p *= 0.3 + 1.2 * apex * apex;                       // well timed: a real chance · badly timed: barely bothers it
+        if (o.human && apex > 0.6) p += 0.12;               // a person who times Space right gets a little extra
       } else p *= 0.2;
-      p = Math.max(0, Math.min(airborne ? 0.45 : 0.2, p * ease));
+      if (!between) p *= 0.7;
+      p = Math.max(0, Math.min(airborne ? 0.6 : 0.2, p * ease));
       if (this.rng() < p) { this._swat(o, shooter, from, hoop); return true; }
     }
     return false;

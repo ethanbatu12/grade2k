@@ -224,3 +224,34 @@ export async function deleteCharacter(id, path) {
   ensure(await c.storage.from('characters').remove([path || `${id}.glb`]));
   ensure(await c.from('characters').delete().eq('id', id));
 }
+
+// ---------------- King of the Court (supabase/kotc.sql) ----------------
+/** Save a finished King of the Court game for the signed-in account. Returns { record, crowned }. */
+export async function kotcRecordGame(p) {
+  const c = await getClient();
+  const { data, error } = await c.rpc('kotc_record_game', { p });
+  if (error) throw new Error(/function .* does not exist|could not find the function|schema cache/i.test(error.message) ? 'King of the Court saving isn\'t switched on yet — run supabase/kotc.sql' : friendly(error));
+  return data;
+}
+export async function kotcMyRecord(userId) {
+  const c = await getClient();
+  const { data, error } = await c.from('kotc_records').select('*').eq('user_id', userId).maybeSingle();
+  if (error) { if (/relation .* does not exist|could not find the table|schema cache/i.test(error.message)) return null; throw new Error(friendly(error)); }
+  return data;
+}
+export async function kotcMyGames(limit = 20) {
+  const c = await getClient();
+  const { data, error } = await c.from('kotc_games').select('*').order('created_at', { ascending: false }).limit(limit);
+  if (error) return [];
+  return data || [];
+}
+/** by: 'online' (online wins) | 'streak' (best CPU streak) | 'crowns' */
+export async function kotcLeaderboard(by = 'online', limit = 50) {
+  const c = await getClient();
+  const order = by === 'online' ? ['online_wins', 'online_best_streak'] : by === 'crowns' ? ['crowned', 'cpu_best_streak'] : ['cpu_best_streak', 'cpu_wins'];
+  let q = c.from('kotc_leaderboard').select('*');
+  for (const o of order) q = q.order(o, { ascending: false });
+  const { data, error } = await q.limit(limit);
+  if (error) { if (/relation .* does not exist|could not find the table|schema cache/i.test(error.message)) return null; throw new Error(friendly(error)); }
+  return data || [];
+}

@@ -73,6 +73,7 @@ const LIMB = { upperL: 'foreL', foreL: 'handL', upperR: 'foreR', foreR: 'handR',
 const IK = { upperL: { mid: 'foreL', end: 'handL' }, upperR: { mid: 'foreR', end: 'handR' }, thighL: { mid: 'shinL', end: 'footL' }, thighR: { mid: 'shinR', end: 'footR' } };
 const gw2 = (o, v) => o.getWorldPosition(v);
 const _t1 = new THREE.Vector3(), _t2 = new THREE.Vector3(), _t3 = new THREE.Vector3(), _t4 = new THREE.Vector3(), _t5 = new THREE.Vector3();
+const _t6 = new THREE.Vector3(), _t7 = new THREE.Vector3(), _t8 = new THREE.Vector3(), _h1 = new THREE.Vector3(), _h2 = new THREE.Vector3(), _h3 = new THREE.Vector3();
 const ORDER = ['hips', 'spine', 'chest', 'neck', 'head', 'clavL', 'upperL', 'foreL', 'handL', 'clavR', 'upperR', 'foreR', 'handR', 'thighL', 'shinL', 'footL', 'thighR', 'shinR', 'footR'];
 
 const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
@@ -274,12 +275,31 @@ export class MixamoBody {
       if (ik && this.len[g] && this.len[ik.mid]) {
         const S = _p, T = gw2(gb[ik.end], _t1), E = gw2(gb[ik.mid], _t2);
         const a = this.len[g], b = this.len[ik.mid];
-        const d = _t3.subVectors(T, S); const L0 = d.length() || 1e-6; d.divideScalar(L0);
-        const L = Math.min(a + b - 1e-4, Math.max(Math.abs(a - b) + 1e-4, L0));
-        const pole = _t4.subVectors(E, S); pole.addScaledVector(d, -pole.dot(d));
-        if (pole.lengthSq() < 1e-10) pole.set(0, 0, 1).applyQuaternion(_q); pole.normalize();
-        const x = (a * a - b * b + L * L) / (2 * L), h = Math.sqrt(Math.max(0, a * a - x * x));
-        const J = _t5.copy(S).addScaledVector(d, x).addScaledVector(pole, h);
+        const solve = (poleHint) => {
+          const d = _t3.subVectors(T, S); const L0 = d.length() || 1e-6; d.divideScalar(L0);
+          const L = Math.min(a + b - 1e-4, Math.max(Math.abs(a - b) + 1e-4, L0));
+          const pole = _t4.copy(poleHint); pole.addScaledVector(d, -pole.dot(d));
+          if (pole.lengthSq() < 1e-10) pole.set(0, 0, 1).applyQuaternion(_q); pole.normalize();
+          const x = (a * a - b * b + L * L) / (2 * L), h = Math.sqrt(Math.max(0, a * a - x * x));
+          return _t5.copy(S).addScaledVector(d, x).addScaledVector(pole, h);
+        };
+        let J = solve(_t6.subVectors(E, S));
+        // arms: the character's own head is solid — keep the hand and the whole arm out of it (a set point or
+        // follow-through aimed near the game skeleton's smaller head would otherwise pass right through)
+        const head = g === 'upperL' || g === 'upperR' ? this._headSphere() : null;
+        if (head) {
+          const { C, R } = head;
+          const out = (P, r) => { const v = _t7.subVectors(P, C), l = v.length(); if (l < r) P.copy(C).addScaledVector(l > 1e-6 ? v.divideScalar(l) : _t8.set(0, 0, 1), r); };
+          out(T, R + 0.03);
+          J = solve(_t6.subVectors(E, S));
+          const segD = (A, B) => { const ab = _t7.subVectors(B, A), t = Math.max(0, Math.min(1, _t8.subVectors(C, A).dot(ab) / Math.max(1e-8, ab.lengthSq()))); return _t8.copy(A).addScaledVector(ab, t).distanceTo(C); };
+          if (segD(S, J) < R || segD(J, T) < R || J.distanceTo(C) < R + 0.02) {
+            // bend the elbow the other way round the head: aim it away from the head's center
+            const away = _t6.subVectors(J, C); away.addScaledVector(_t8.subVectors(T, S).normalize(), -away.dot(_t8));
+            if (away.lengthSq() < 1e-8) away.subVectors(S, C);
+            J = solve(away.normalize().addScaledVector(_t8.subVectors(E, S).normalize(), 0.3));
+          }
+        }
         target[g] = J.clone(); target[ik.mid] = T.clone();
       }
       if (target[g] && this.dir[g]) {
@@ -294,6 +314,14 @@ export class MixamoBody {
       _m2.decompose(mb.position, mb.quaternion, mb.scale);
       mb.updateMatrixWorld(true);
     }
+  }
+
+  /** The character's head as a sphere (center, radius) in world space, from its Head → HeadTop bones. */
+  _headSphere() {
+    const hb = this.bones.Head; if (!hb) return null;
+    const base = hb.getWorldPosition(_h1), top = this.bones.HeadTop_End ? this.bones.HeadTop_End.getWorldPosition(_h2) : _h2.copy(base).add(_h3.set(0, 0.2 * this.char.dims.H / 1.9, 0));
+    const R = base.distanceTo(top) * 0.5 + 0.035;
+    return { C: _h3.addVectors(base, top).multiplyScalar(0.5), R };
   }
 
   /** Team / skin colors on the Mixamo materials (by material name). */

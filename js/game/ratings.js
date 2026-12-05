@@ -78,22 +78,28 @@ export function baseChance(p, kind, dist, moveSpeed = 0, coverage = 0) {
   const lvl = (id) => badgeLevel(p, id);
   let c;
   switch (kind) {
-    case 'close': c = 0.30 + a.closeShot * 0.0058 + lvl('soft-touch') * 0.02; break;
+    // open close shots / floaters: 40 close shot ≈ 62% · 70 ≈ 79% · 99 ≈ 94%
+    case 'close': c = 0.40 + a.closeShot * 0.0055 + lvl('soft-touch') * 0.02; break;
     // every step back costs a little; past your range it costs a lot
     case 'mid':   c = 0.19 + a.midRange * 0.0048 - Math.max(0, dist - 3) * 0.022 + lvl('mid-maestro') * 0.025; break;
     case 'three': c = 0.09 + a.threePoint * 0.0045 - Math.max(0, dist - COURT.threeR) * 0.04 - beyondRange(p, dist) * 0.3 + lvl('splash-zone') * 0.025; break;
     case 'ft':    c = 0.25 + a.freeThrow * 0.0068 + lvl('charity-stripe') * 0.02; break;
-    case 'layup': c = 0.38 + (moveSpeed > 2 ? a.drivingLayup : a.closeShot) * 0.0055 + lvl('soft-touch') * 0.025; break;
-    // wide open: 1 dunk rating ≈ 41% · 50 ≈ 69% · 80 ≈ 86% · 99 ≈ 96% (+ up to 4% from Rim Wrecker), max 98%
+    // wide-open layups go in about 95% of the time (≈90% for the worst finisher, ≈98% for the best);
+    // the rating mostly shows when someone contests it (below)
+    case 'layup': c = 0.88 + (moveSpeed > 2 ? a.drivingLayup : a.closeShot) * 0.001 + lvl('soft-touch') * 0.01; break;
     // (contests are judged at the rim, at the moment of the dunk — see GameSim._dunkContest)
-    case 'dunk':  c = 0.40 + (moveSpeed > 2 ? a.drivingDunk : a.standingDunk) * 0.0057 + lvl('rim-wrecker') * 0.01; break;
+    // wide-open dunks ≈ 92% for the worst dunker, ≈ 98% for the best (contests are judged at the rim)
+    case 'dunk':  c = 0.9 + (moveSpeed > 2 ? a.drivingDunk : a.standingDunk) * 0.0008 + lvl('rim-wrecker') * 0.01; break;
     default: c = 0.4;
   }
   if (kind === 'mid' || kind === 'three' || kind === 'close') {
     if (moveSpeed > 5) c -= 0.12; else if (moveSpeed > 2.5) c -= 0.06; // shooting on the move
   }
   // a hand in your face hurts every shot type — smothered jumpers almost never fall (dunks power through more)
-  c *= openFactor(coverage * (kind === 'dunk' ? 0.9 : kind === 'layup' ? 0.85 : 1));
+  // good finishers hold up through contact: a contest hurts a 99 finisher about half as much as a 20
+  const finR = kind === 'layup' ? (moveSpeed > 2 ? a.drivingLayup : a.closeShot) : kind === 'close' ? a.closeShot : null;
+  const tough = finR == null ? 1 : 1.3 - 0.6 * Math.max(0, Math.min(1, finR / 100));
+  c *= openFactor(coverage * (kind === 'dunk' ? 0.9 : kind === 'layup' ? 0.85 : 1) * tough);
   return Math.max(0.01, Math.min(0.97, c));
 }
 

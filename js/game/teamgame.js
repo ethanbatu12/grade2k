@@ -69,6 +69,7 @@ export async function startTeamGame(app, opts) {
   let sim, match, brains;
   function newGame() {
     sim = new GameSim({ players, halfCourt: mode !== '5v5' });
+    sim.kotc = !!cfg.kotc;   // King of the Court: 1s and 2s
     match = isClient ? null : mode === '5v5' ? new FullCourtMatch(sim, { quarterLen: cfg.quarterLen || 150, humans }) : new HalfCourtTeamMatch(sim, { to: cfg.to || 11, humans });
     if (isClient) { sim.halfCourt = mode !== '5v5'; if (mode === '5v5') sim.attack = { 0: 1, 1: -1 }; }
     brains = isClient ? [] : roster.filter(r => r.kind === 'cpu').map(r => ({ slot: r.slot, brain: new TeamBrain(sim, sim.actors[r.slot], { difficulty: cfg.diff || 'pro', match }) }));
@@ -291,7 +292,7 @@ export async function startTeamGame(app, opts) {
     }));
     offs.push(net.on('snap', (m) => { if (!isClient) return; lastSnap = m; snapAt = performance.now(); applySnapEvents(m); }));
     offs.push(net.on('end', (m) => { if (isClient) showEnd(m); }));
-    offs.push(net.on('left', (m) => { if (m.host && isClient && !gameOver) { toast('The host left — game over'); exit(); } }));
+    offs.push(net.on('left', (m) => { if (m.host && isClient && !gameOver) { try { opts.onHostLeft?.(lastSnap); } catch (e) { console.error(e); } toast('The host left — game over'); exit(); } }));
   }
   function sendInput(c, force) {
     if (!net) return;
@@ -308,12 +309,15 @@ export async function startTeamGame(app, opts) {
   // ---------- results ----------
   let gameOver = false;
   const startedAt = Date.now();
+  // the host can end the game early when the other player disconnects (King of the Court forfeits)
+  if (opts.controller) opts.controller.forfeit = (team) => { if (isClient || !match || match.over || gameOver) return; match.over = true; match.winner = team; match.forfeit = true; };
   function boxScore() {
     return roster.map((r, i) => {
       const s = sim.actors[i].stats || {};
       return { slot: r.slot, team: r.team, name: r.name || displayName(r.build), kind: r.kind, userId: r.userId || null, playerId: r.playerId || null,
         pts: s.pts | 0, fgm: s.fgm | 0, fga: s.fga | 0, tpm: s.tpm | 0, tpa: s.tpa | 0, ftm: s.ftm | 0, fta: s.fta | 0,
-        reb: s.reb | 0, ast: s.ast | 0, stl: s.stl | 0, blk: s.blk | 0, tov: s.tov | 0, pf: s.pf | 0, greens: s.greens | 0, dunks: s.dunks | 0, ankles: s.ankles | 0 };
+        reb: s.reb | 0, ast: s.ast | 0, stl: s.stl | 0, blk: s.blk | 0, tov: s.tov | 0, pf: s.pf | 0, greens: s.greens | 0, dunks: s.dunks | 0, ankles: s.ankles | 0,
+        kpts: s.kotcPts | 0 };
     });
   }
   function boxHtml(box, score, winner) {
@@ -328,7 +332,8 @@ export async function startTeamGame(app, opts) {
     if (gameOver) return;
     gameOver = true;
     const myTeam = roster[mySlot].team, won = m.winner === myTeam;
-    hud.showGameOver({ won, score: [m.score[myTeam], m.score[1 - myTeam]], you: opts.teamNames ? teamName(myTeam) : `Team ${myTeam + 1}`, them: opts.teamNames ? teamName(1 - myTeam) : `Team ${2 - myTeam}`,
+    const custom = opts.onEnd ? opts.onEnd(m, { won, myTeam, root, exit, restart: () => { if (role === 'local') { newGame(); gameOver = false; hud.hideGameOver(); setPaused(false); } } }) : false;
+    if (!custom) hud.showGameOver({ won, score: [m.score[myTeam], m.score[1 - myTeam]], you: opts.teamNames ? teamName(myTeam) : `Team ${myTeam + 1}`, them: opts.teamNames ? teamName(1 - myTeam) : `Team ${2 - myTeam}`,
       html: boxHtml(m.box, m.score, m.winner), note: m.saved || '', restartLabel: opts.restartLabel || (role === 'local' ? 'Play again' : 'Back to lobby') });
     // the announcer calls the final (and names the star of the game)
     const starLine = [...m.box].sort((a, b) => (b.pts + b.reb + b.ast) - (a.pts + a.reb + a.ast))[0];
@@ -349,7 +354,7 @@ export async function startTeamGame(app, opts) {
   }
   function finish() {
     const box = boxScore();
-    const m = { score: [...match.score], winner: match.winner, box, mode, duration: Math.round((Date.now() - startedAt) / 1000),
+    const m = { score: [...match.score], winner: match.winner, box, mode, duration: Math.round((Date.now() - startedAt) / 1000), forfeit: !!match.forfeit,
       gameWinnerSlot: lastScore && sim.time - lastScore.t < 0.6 && lastScore.team === match.winner && Math.abs(match.score[0] - match.score[1]) <= lastScore.value + 1 ? lastScore.slot : null };
     if (role !== 'client' && opts.onResult) {
       opts.onResult({ ...m, matchKey: opts.matchKey, target: mode === '5v5' ? null : (cfg.to || 11) })
@@ -568,6 +573,11 @@ export async function startTeamGame(app, opts) {
   }
   function frame(now) { if (!alive) return; raf = requestAnimationFrame(frame); const dt = Math.min(0.1, (now - last) / 1000); last = now; tick(dt); }
   raf = requestAnimationFrame(frame);
+  if (opts.introHtml) {
+    const intro = document.createElement('div'); intro.className = 'kotc-intro'; intro.innerHTML = opts.introHtml; root.appendChild(intro);
+    setTimeout(() => intro.classList.add('out'), opts.introMs || 3400);
+    setTimeout(() => intro.remove(), (opts.introMs || 3400) + 700);
+  }
   // a host in a background tab keeps the game running (browsers pause animation frames there)
   // (a tiny worker keeps time: workers aren't slowed down like background-tab timers are)
   let bgTimer = null;
