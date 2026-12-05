@@ -255,7 +255,8 @@ export class GameSim {
     }
     // pressed a dribble move while still in one (or right after): remember it for a moment so it chains in
     if (cmd.move && a.hasBall && MOVES[cmd.move] && !MOVES[cmd.move].post && ((a.action?.type === 'move' && a.action.t > 0) || (!a.action && a.moveCd > 0)))
-      a.queuedMove = { move: cmd.move, mx: cmd.moveX, mz: cmd.moveZ, until: this.time + (a.action?.type === 'move' ? Math.max(0, a.action.dur - a.action.t) : 0) + 0.35 };
+      // waits through the rest of this move and any cooldown, so a slower handler's press still happens (just later)
+      a.queuedMove = { move: cmd.move, mx: cmd.moveX, mz: cmd.moveZ, until: this.time + (a.action?.type === 'move' ? Math.max(0, a.action.dur - a.action.t) + a.action.cd * 1.4 : Math.max(0, a.moveCd)) + 0.35 };
     // shoot pressed during a dribble move (a step-back, a cross into a pull-up…): rise up the moment the move lets you
     if (shootPressed && a.hasBall && a.action?.type === 'move' && !MOVES[a.action.move]?.post)
       a.queuedShot = this.time + Math.max(0, a.action.dur - a.action.t) + 0.35;
@@ -311,9 +312,12 @@ export class GameSim {
     if (hard) a.energy = Math.max(0, a.energy - prof.staminaDrain * 0.6 * dt);          // running hard tires you out
     else a.energy = Math.min(1, a.energy + prof.staminaRegen * dt * (moving ? 0.6 : 1.2)); // walk or stand to get it back
     const tired = a.energy < 0.3 ? 0.78 + a.energy * 0.73 : 1;
-    const rate = a.hasBall ? 0.86 + 0.0024 * (at.speedWithBall ?? 60)
+    const freeRate = 0.9 + 0.0022 * (at.speed ?? 60);
+    // with the ball: speed-with-ball AND handles — a shaky dribbler can't run with it (~71% of top speed for a
+    // 20/20 handler, ~106% for 99/99), and nobody is faster with the ball than without it
+    const rate = a.hasBall ? Math.min(freeRate * 0.98, 0.62 + 0.0032 * (at.speedWithBall ?? 60) + 0.0012 * (at.ballHandle ?? 60))
       : a.defending ? 0.88 + 0.0012 * ((at.speed ?? 60) + (at.perimeterDefense ?? 60))
-      : 0.9 + 0.0022 * (at.speed ?? 60);
+      : freeRate;
     // defense: in stance you slide at full speed with your hands out, and a ball handler right in front of
     // you (between him and the rim) is slowed down — better defenders slow him more; dribble moves beat it
     let contain = 1;
@@ -570,9 +574,11 @@ export class GameSim {
       if (act.move === 'stepback') a.facing = Math.atan2(hoop.x - a.pos.x, hoop.z - a.pos.z);
       if (!act.switched && k >= 0.5 && MOVES[act.move].switchHand) { a.dribbleHand *= -1; act.switched = true; }
       // combo: the next move is already pressed — cut this one's follow-through and flow straight into it
+      // weak handlers have to finish more of each move before the next one can start
+      const sk = act.skill ?? 0.5;
       const comboNow = !MOVES[act.move].post && (
-        (k >= 0.62 && a.queuedMove && this.time < a.queuedMove.until && act.move !== 'stepback') ||
-        (a.queuedShot && this.time < a.queuedShot && k >= (act.move === 'stepback' ? 0.68 : 0.55)));
+        (sk >= 0.3 && k >= 0.62 + 0.26 * (1 - sk) && a.queuedMove && this.time < a.queuedMove.until && act.move !== 'stepback') ||
+        (a.queuedShot && this.time < a.queuedShot && k >= (act.move === 'stepback' ? 0.68 : 0.55) + 0.2 * (1 - sk)));
       if (k >= 1 || comboNow) {
         // hand the ball back to the normal dribble without a pop: start the next bounce from where the move left it
         if (a.hasBall && !MOVES[act.move].post) {
@@ -582,7 +588,10 @@ export class GameSim {
         a.action = null; a.lastMoveEnd = this.time;
         // cooldown: two moves flow straight into each other; past that, chaining gets slower (no spamming) —
         // better handlers recover sooner
-        a.moveCd = (a.chain || 0) < 3 ? 0 : act.cd * 0.6;
+        // free combos: an elite handler strings 3 moves together, an average one 2, a weak one just 1
+        // handlers who can combo flow straight into the next move (no pause); a weak handler can't combo —
+        // he has to gather the dribble before he can try another move
+        a.moveCd = (act.skill ?? 0.5) >= 0.3 ? 0 : act.cd;
         a.chainUntil = this.time + Math.max(a.moveCd, 0.1) + 0.45;
         if (act.move === 'stepback') a.stepbackUntil = this.time + 0.9;
       }
@@ -836,7 +845,14 @@ export class GameSim {
     dx /= dl; dz /= dl;
     let bx = dx, bz = dz;
     // crossovers / between the legs push hard to the side to create space (behind the back a bit less)
-    if (M.switchHand) { const s = -a.dribbleHand, lat = type === 'cross' ? 1.15 : type === 'btl' ? 1.05 : 0.85; bx = dx * 0.5 + rx * s * lat; bz = dz * 0.5 + rz * s * lat; }
+    // combo fatigue: every move chained onto the last is a bit slower, tighter and creates less space —
+    // an elite handler fades slowly (still sharp ~7 moves in), an average one fades fast
+    const chainPeek = this.time < a.chainUntil ? a.chain + 1 : 0, hh = a.prof.handle;
+    const fade = Math.min(0.6, chainPeek * (0.03 + 0.12 * (1 - hh)));
+    if (M.switchHand) {
+      const s = -a.dribbleHand, lat = (type === 'cross' ? 1.15 : type === 'btl' ? 1.05 : 0.85) * (0.7 + 0.4 * hh) * (1 - 0.6 * fade);
+      bx = dx * 0.5 + rx * s * lat; bz = dz * 0.5 + rz * s * lat;
+    }
     if (type === 'stepback') { const hx = hoop.x - a.pos.x, hz = hoop.z - a.pos.z, hl = len2(hx, hz) || 1; bx = -hx / hl; bz = -hz / hl; }
     if (type === 'euro') { // based on the drive direction (or straight at the rim)
       const hx = hoop.x - a.pos.x, hz = hoop.z - a.pos.z, hl = len2(hx, hz) || 1;
@@ -860,9 +876,9 @@ export class GameSim {
       : type === 'euro' ? Math.min(1, a.prof.handle * 0.45 + lay * 0.35 + a.prof.quick * 0.2) : a.prof.handle, q = a.prof.quick;
     const speed = M.post
       ? (2.4 + at.strength * 0.014 + at.acceleration * 0.006) * M.burst * (0.8 + 0.35 * h)
-      : (2.9 + at.speedWithBall * 0.018 + at.acceleration * 0.012) * M.burst * (0.82 + 0.28 * h + 0.08 * q);
-    const dur = M.dur * (1.28 - 0.48 * h);
-    const cd = Math.min(1.4, M.cd * (1.45 - 0.8 * h) + Math.max(0, chain - 2) * 0.12);
+      : (2.9 + at.speedWithBall * 0.018 + at.acceleration * 0.012) * M.burst * (0.82 + 0.28 * h + 0.08 * q) * (1 - 0.7 * fade);
+    const dur = M.dur * (1.28 - 0.48 * h) * (1 + 0.9 * fade);
+    const cd = Math.min(1.4, M.cd * (1.45 - 0.8 * h));
     a.action = { type: 'move', move: type, t: 0, dur, bx, bz, speed, cd, sloppy: 1 - h, skill: h, euroSide: a.dribbleHand > 0 ? 1 : -1, startFacing: a.facing, startHand: a.dribbleHand, spinDir: a.dribbleHand > 0 ? -1 : 1, switched: false, released: false };
     a.energy = Math.max(0, a.energy - 0.035);
     this.emit('dribbleMove', { actorId: a.id, move: type, chain });
@@ -873,8 +889,8 @@ export class GameSim {
       const d = len2(o.pos.x - a.pos.x, o.pos.z - a.pos.z); if (d > 2.4) continue;
       const pd = o.data.attributes.perimeterDefense ?? 60;
       const lateral = type === 'cross' || type === 'btl' ? 1 : type === 'hesi' || type === 'spin' ? 0.9 : type === 'btb' ? 0.8 : 0.6;
-      const p = Math.max(0.08, Math.min(0.85, (0.3 + (at.ballHandle - pd) * 0.008 + h * 0.25 + Math.min(chain, 2) * 0.07) * lateral));
-      if (this.rng() < p) o.beatUntil = this.time + (0.28 + 0.34 * h) * (0.8 + 0.4 * this.rng()) * lateral;
+      const p = Math.max(0.08, Math.min(0.85, (0.12 + (at.ballHandle - pd) * 0.008 + h * h * 0.6 + Math.min(chain, 2) * 0.05 - fade * 0.7) * lateral));
+      if (this.rng() < p) o.beatUntil = this.time + (0.2 + 0.45 * h * h) * (0.8 + 0.4 * this.rng()) * lateral * (1 - 0.5 * fade);
     }
     // nearby defenders guess wrong sometimes
     for (const o of this.actors) {
@@ -897,7 +913,7 @@ export class GameSim {
     // shaky handles can cough it up when someone's right there
     const close = this.actors.some(o => o.team !== a.team && len2(o.pos.x - a.pos.x, o.pos.z - a.pos.z) < 1.2 && !o.stumble);
     // shaky handles can cough it up when someone's right there — and so can anyone spamming moves
-    const risk = (M.post ? Math.max(0, 0.4 - h) * 0.15 : Math.max(0, 55 - at.ballHandle) * 0.004) + Math.max(0, chain - 3) * 0.05 * (1.2 - h);
+    const risk = (M.post ? Math.max(0, 0.4 - h) * 0.15 : Math.max(0, 55 - at.ballHandle) * 0.004) + fade * 0.1 * (1.2 - h);
     if (close && this.rng() < risk) {
       const b = this.ball; b.heldBy = null; a.hasBall = false; a.held = false; a.action = null;
       b.vel = { x: bx * 2 + (this.rng() - 0.5), y: 1, z: bz * 2 + (this.rng() - 0.5) }; b.shot = null; b.noPickupUntil = this.time + 0.2;
