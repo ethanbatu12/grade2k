@@ -17,7 +17,9 @@ export async function loadCharacterFile(file) {
   const ext = (file.name.split('.').pop() || '').toLowerCase();
   if (ext === 'fbx') {
     const { FBXLoader } = await import('three/addons/loaders/FBXLoader.js');
-    return { scene: new FBXLoader().parse(buf, ''), animations: [] };
+    const scene = new FBXLoader().parse(buf, '');
+    await texturesReady(scene);          // FBX textures (embedded) finish decoding a moment later
+    return { scene, animations: [] };
   }
   if (ext === 'glb' || ext === 'gltf') {
     const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
@@ -25,6 +27,17 @@ export async function loadCharacterFile(file) {
     return { scene: g.scene, animations: g.animations || [] };
   }
   throw new Error('Use a .glb, .gltf or .fbx file');
+}
+
+/** Wait (up to ~10 s) until every texture in the scene has its picture loaded. */
+async function texturesReady(scene, ms = 10000) {
+  const texs = new Set();
+  scene.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) for (const k of ['map', 'normalMap', 'emissiveMap', 'alphaMap', 'bumpMap', 'specularMap']) if (m[k]) texs.add(m[k]); });
+  const ready = (t) => { const i = t.image; return !!i && (i.width > 0 || i.naturalWidth > 0) && (i.complete !== false); };
+  const end = performance.now() + ms;
+  while ([...texs].some(t => !ready(t)) && performance.now() < end) await new Promise(r => setTimeout(r, 100));
+  // a texture whose file wasn't in the export: drop it (otherwise it would export as nothing / break)
+  scene.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) for (const k of ['map', 'normalMap', 'emissiveMap', 'alphaMap', 'bumpMap', 'specularMap']) if (m[k] && !ready(m[k])) { m[k] = null; m.needsUpdate = true; } });
 }
 
 /** What's in it, and can the game drive it? */
@@ -97,6 +110,19 @@ function toStandard(m) {
  * maxColor = largest color texture side (2048), maxOther = normal / other maps (1024).
  */
 export async function packCharacter(scene, { maxColor = 2048, maxOther = 1024, onStep = () => {} } = {}) {
+  onStep('Trimming the model…');
+  // facial expression shapes (blinks, jaw open…) are a full copy of the body each — the game doesn't use them;
+  // and many exports repeat each corner for every triangle — share them (often 3-5x fewer points)
+  const { mergeVertices } = await import('three/addons/utils/BufferGeometryUtils.js');
+  scene.traverse(o => {
+    if (!o.isMesh) return;
+    let g = o.geometry;
+    if (Object.keys(g.morphAttributes || {}).length) { g = g.clone(); g.morphAttributes = {}; g.morphTargetsRelative = false; o.morphTargetInfluences = undefined; o.morphTargetDictionary = undefined; }
+    for (const k of Object.keys(g.attributes)) if (/^(color|uv[1-9]|_)/i.test(k) && k !== 'color') g.deleteAttribute(k);
+    if (!g.index) { try { g = mergeVertices(g, 1e-4); } catch {} }
+    o.geometry = g;
+  });
+  await texturesReady(scene);
   onStep('Shrinking textures…');
   const done = new Map();
   const shrink = (t, max, alpha) => { if (!t) return t; const key = t.uuid + ':' + max; if (!done.has(key)) done.set(key, shrinkTexture(t, max, alpha)); return done.get(key); };
