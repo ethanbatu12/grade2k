@@ -83,13 +83,13 @@ export async function renderMixamo(app) {
 }
 
 /** Your MyPLAYER (or the first player) on a Mixamo body, running the game's real moves in a little sim. */
-export async function mountPreview(el) {
-  await prepareMixamoBody({ force: true });
+export async function mountPreview(el, { player = null } = {}) {
+  await prepareMixamoBody({ force: true, players: player ? [player] : null });
   const { GameSim, EMPTY_COMMAND } = await import('../game/sim.js');
   const { buildCharacter } = await import('../game/character/rig.js');
   const { CharacterAnimator } = await import('../game/character/animator.js');
   const { loadOfficialPlayers } = await import('../cloud/official.js');
-  const p0 = getMyPlayer() || getPlayers()[0] || (await loadOfficialPlayers())[0];
+  const p0 = player || getMyPlayer() || getPlayers()[0] || (await loadOfficialPlayers())[0];
   if (!p0) throw new Error('Make or pick a player first to preview');
   const pl = structuredClone(p0);
   const mate = { ...structuredClone(pl), id: 'mate' };

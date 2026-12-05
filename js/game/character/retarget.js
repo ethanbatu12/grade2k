@@ -10,7 +10,48 @@
 // themselves.
 import * as THREE from 'three';
 
-const norm = (n) => String(n || '').replace(/^mixamorig\d*[:_]?/i, '').replace(/^.*:/, '');
+// Bone names: Mixamo's ("mixamorig:LeftArm"), plus the other common rigs mapped onto them — Unreal / MakeHuman
+// game rigs, Character Creator, VRoid / VRM, Blender Rigify and simple Blender rigs, Daz and SMPL (used by many
+// AI human generators) — so a character from most tools can be driven without re-rigging.
+const ALIAS = {};
+// three.js drops . : / [ ] from node names when it loads a file ("upper_arm.L" -> "upper_armL"), so register both
+const put = (n, mix) => { const k = n.toLowerCase(); ALIAS[k] = mix; ALIAS[k.replace(/[.:/[\]]/g, '')] = mix; };
+const al = (mix, ...names) => { for (const n of names) put(n, mix); };
+const both = (mixBase, ...pats) => { for (const [l, r] of pats) { put(l, 'Left' + mixBase); put(r, 'Right' + mixBase); } };
+al('Hips', 'pelvis', 'hip', 'hips', 'root_hips', 'cc_base_hip', 'j_bip_c_hips', 'def-spine', 'b_hips');
+al('Spine', 'spine_01', 'spine1', 'spine', 'cc_base_waist', 'j_bip_c_spine', 'abdomenlower', 'def-spine.001', 'b_spine', 'spine.001');
+al('Spine1', 'spine_02', 'spine2', 'cc_base_spine01', 'j_bip_c_chest', 'abdomenupper', 'def-spine.002', 'b_spine1', 'spine.002', 'chest');
+al('Spine2', 'spine_03', 'spine3', 'cc_base_spine02', 'j_bip_c_upperchest', 'chestupper', 'chestlower', 'def-spine.003', 'b_spine2', 'spine.003', 'upperchest', 'upper_chest');
+al('Neck', 'neck_01', 'neck', 'cc_base_necktwist01', 'j_bip_c_neck', 'necklower', 'def-spine.004', 'b_neck', 'spine.004');
+al('Head', 'head', 'cc_base_head', 'j_bip_c_head', 'def-spine.006', 'b_head', 'spine.006');
+al('HeadTop_End', 'head_end', 'headtop', 'head_top', 'j_bip_c_head_end', 'head_end_end');
+both('Shoulder', ['clavicle_l', 'clavicle_r'], ['cc_base_l_clavicle', 'cc_base_r_clavicle'], ['j_bip_l_shoulder', 'j_bip_r_shoulder'], ['def-shoulder.l', 'def-shoulder.r'],
+  ['shoulder.l', 'shoulder.r'], ['lcollar', 'rcollar'], ['left_collar', 'right_collar'], ['b_l_shoulder', 'b_r_shoulder'], ['l_clavicle', 'r_clavicle'], ['clavicle.l', 'clavicle.r']);
+both('Arm', ['upperarm_l', 'upperarm_r'], ['cc_base_l_upperarm', 'cc_base_r_upperarm'], ['j_bip_l_upperarm', 'j_bip_r_upperarm'], ['def-upper_arm.l', 'def-upper_arm.r'],
+  ['upper_arm.l', 'upper_arm.r'], ['lshldrbend', 'rshldrbend'], ['left_shoulder', 'right_shoulder'], ['b_l_arm', 'b_r_arm'], ['l_upperarm', 'r_upperarm'], ['upperarm.l', 'upperarm.r'], ['arm.l', 'arm.r']);
+both('ForeArm', ['lowerarm_l', 'lowerarm_r'], ['cc_base_l_forearm', 'cc_base_r_forearm'], ['j_bip_l_lowerarm', 'j_bip_r_lowerarm'], ['def-forearm.l', 'def-forearm.r'],
+  ['forearm.l', 'forearm.r'], ['lforearmbend', 'rforearmbend'], ['left_elbow', 'right_elbow'], ['b_l_forearm', 'b_r_forearm'], ['l_forearm', 'r_forearm'], ['lowerarm.l', 'lowerarm.r']);
+both('Hand', ['hand_l', 'hand_r'], ['cc_base_l_hand', 'cc_base_r_hand'], ['j_bip_l_hand', 'j_bip_r_hand'], ['def-hand.l', 'def-hand.r'],
+  ['hand.l', 'hand.r'], ['lhand', 'rhand'], ['left_wrist', 'right_wrist'], ['b_l_hand', 'b_r_hand'], ['l_hand', 'r_hand']);
+both('HandMiddle1', ['middle_01_l', 'middle_01_r'], ['cc_base_l_mid1', 'cc_base_r_mid1'], ['j_bip_l_middle1', 'j_bip_r_middle1'], ['def-f_middle.01.l', 'def-f_middle.01.r'],
+  ['f_middle.01.l', 'f_middle.01.r'], ['lmid1', 'rmid1'], ['left_middle1', 'right_middle1'], ['b_l_middle1', 'b_r_middle1'], ['middle1.l', 'middle1.r']);
+both('UpLeg', ['thigh_l', 'thigh_r'], ['cc_base_l_thigh', 'cc_base_r_thigh'], ['j_bip_l_upperleg', 'j_bip_r_upperleg'], ['def-thigh.l', 'def-thigh.r'],
+  ['thigh.l', 'thigh.r'], ['lthighbend', 'rthighbend'], ['left_hip', 'right_hip'], ['b_l_upleg', 'b_r_upleg'], ['l_thigh', 'r_thigh'], ['upperleg.l', 'upperleg.r'], ['upper_leg.l', 'upper_leg.r']);
+both('Leg', ['calf_l', 'calf_r'], ['cc_base_l_calf', 'cc_base_r_calf'], ['j_bip_l_lowerleg', 'j_bip_r_lowerleg'], ['def-shin.l', 'def-shin.r'],
+  ['shin.l', 'shin.r'], ['lshin', 'rshin'], ['left_knee', 'right_knee'], ['b_l_leg', 'b_r_leg'], ['l_calf', 'r_calf'], ['lowerleg.l', 'lowerleg.r'], ['lower_leg.l', 'lower_leg.r'], ['calf.l', 'calf.r']);
+both('Foot', ['foot_l', 'foot_r'], ['cc_base_l_foot', 'cc_base_r_foot'], ['j_bip_l_foot', 'j_bip_r_foot'], ['def-foot.l', 'def-foot.r'],
+  ['foot.l', 'foot.r'], ['lfoot', 'rfoot'], ['left_ankle', 'right_ankle'], ['b_l_foot', 'b_r_foot'], ['l_foot', 'r_foot']);
+both('ToeBase', ['ball_l', 'ball_r'], ['cc_base_l_toebase', 'cc_base_r_toebase'], ['j_bip_l_toebase', 'j_bip_r_toebase'], ['def-toe.l', 'def-toe.r'],
+  ['toe.l', 'toe.r'], ['ltoe', 'rtoe'], ['left_foot', 'right_foot'], ['b_l_toe', 'b_r_toe'], ['l_toe', 'r_toe'], ['toes.l', 'toes.r']);
+const MIXAMO = new Set(['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'HeadTop_End',
+  ...['Shoulder', 'Arm', 'ForeArm', 'Hand', 'HandMiddle1', 'UpLeg', 'Leg', 'Foot', 'ToeBase'].flatMap(b => ['Left' + b, 'Right' + b])]);
+// strip "mixamorig5:" / "Armature|" / "rig:" prefixes, then map other rigs' names onto Mixamo's
+const norm = (n) => {
+  const s = String(n || '').replace(/^mixamorig\d*[:_]?/i, '').replace(/^.*[:|]/, '');
+  if (MIXAMO.has(s)) return s;                       // already a Mixamo name (exact case: Mixamo's Spine1 ≠ SMPL's spine1)
+  return ALIAS[s.toLowerCase()] || s;
+};
+export const boneName = norm;
 // game bone -> Mixamo bone
 export const MAP = {
   hips: 'Hips', spine: 'Spine', chest: 'Spine2', neck: 'Neck', head: 'Head',
@@ -85,6 +126,18 @@ export class MixamoBody {
       if (o.isMesh || o.isSkinnedMesh) { o.castShadow = !!opts.shadows; o.receiveShadow = !!opts.shadows; o.frustumCulled = false; }
     });
     this._colorize(opts.colors || {});
+
+    // ---- face the same way as the game (+z forward, character's left = +x, y up): some tools export
+    // characters lying down (z-up) or facing backwards ----
+    const wp = (n) => this.bones[n]?.getWorldPosition(new THREE.Vector3());
+    this.object.updateMatrixWorld(true);
+    if (wp('Head') && wp('Hips') && wp('Head').y < wp('Hips').y + 0.05 * Math.abs(wp('Head').distanceTo(wp('Hips')))) {
+      const d = wp('Head').sub(wp('Hips'));                       // which way is "up" in the file?
+      if (Math.abs(d.z) > Math.abs(d.x)) model.rotateOnWorldAxis(new THREE.Vector3(1, 0, 0), d.z > 0 ? -Math.PI / 2 : Math.PI / 2);
+      else model.rotateOnWorldAxis(new THREE.Vector3(0, 0, 1), d.x > 0 ? Math.PI / 2 : -Math.PI / 2);
+      this.object.updateMatrixWorld(true);
+    }
+    if (wp('LeftUpLeg') && wp('RightUpLeg') && wp('LeftUpLeg').x < wp('RightUpLeg').x) { model.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), Math.PI); this.object.updateMatrixWorld(true); }
 
     // ---- size the Mixamo body to the player (uniform scale so the hips line up), then capture its rest pose ----
     const gb = char.bones;

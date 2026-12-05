@@ -3,6 +3,7 @@ import { ARCHETYPES, rankArchetypes, getArchetype } from '../data/archetypes.js'
 import { getBadges } from '../data/badges.js';
 import { newPlayer, getPlayer, savePlayer, deletePlayer, duplicatePlayer, fmtHeight, displayName, getMyPlayerId, setMyPlayerId, getPlayers } from '../store.js';
 import { ratingsLocked, canCreatePlayers } from '../cloud/sync.js';
+import { CHARACTERS } from '../game/mixamo.js';
 import { playerCard, topbar, bindNav, esc, $, $$, confirmModal, toast, ovrColor, badgeChip } from './common.js';
 
 const SKINS = ['#f6d7c3', '#f1c27d', '#e0ac69', '#c68642', '#8d5524', '#5c3a21', '#3b2416'];
@@ -46,6 +47,11 @@ export function renderCreator(app, id) {
     <div class="creator">
       <aside class="creator-side">
         <div id="preview"></div>
+        <div class="panel">
+          <h2>3D look</h2>
+          <div id="pv3d" style="position:relative;height:340px;border-radius:12px;overflow:hidden;background:#0b1220"></div>
+          <p class="muted" style="font-size:12px;margin:8px 0 0">Height, wingspan, weight and strength change the body. Pick the face / body under Appearance.</p>
+        </div>
         <div class="panel">
           <h2>Overall</h2>
           <div class="ovr-big"><div class="n" id="ovr"></div><div class="muted" id="ovr-note" style="font-size:13px;line-height:1.4"></div></div>
@@ -91,6 +97,7 @@ export function renderCreator(app, id) {
             <div class="field"><label>Jersey color</label>${swatches('jersey', JERSEYS, p.appearance.jersey)}</div>
             <div class="field"><label>Number / trim color</label>${swatches('jerseyAccent', ['#ffffff', '#111827', '#fbbf24', '#ef4444'], p.appearance.jerseyAccent)}</div>
             <div class="field"><label>Shoes</label>${swatches('shoes', ['#f8fafc', '#111827', '#ef4444', '#f59e0b', '#22c55e', '#3b82f6'], p.appearance.shoes)}</div>
+            <div class="field"><label for="f-body">3D character (face &amp; body)</label><select class="input" id="f-body"><option value="">Automatic</option>${CHARACTERS.map(c => `<option value="${esc(c.id)}" ${c.id === p.appearance.mixamo ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
             <div class="field"><label for="f-hair">Hair style</label><select class="input" id="f-hair">${Object.entries(HAIR_STYLES).map(([k, v]) => `<option value="${k}" ${k === p.appearance.hairStyle ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
             <div class="field"><label for="f-acc">Accessory</label><select class="input" id="f-acc">${Object.entries(ACCESSORIES).map(([k, v]) => `<option value="${k}" ${k === p.appearance.accessory ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
             <div class="field"><label>Photo (optional)</label>
@@ -136,7 +143,7 @@ export function renderCreator(app, id) {
   bindNav(app);
 
   // ---------- live side panel ----------
-  const updateSide = () => {
+  let updateSide = () => {
     $('#preview', app).innerHTML = playerCard(p);
     const ovr = calcOverall(p.attributes, p.position);
     const o = $('#ovr', app); o.textContent = ovr; o.style.color = ovrColor(ovr);
@@ -195,6 +202,7 @@ export function renderCreator(app, id) {
   $('#f-w', app).addEventListener('change', e => { p.wingspanIn = Number(e.target.value); updateSide(); });
   $('#f-hair', app).addEventListener('change', e => { p.appearance.hairStyle = e.target.value; updateSide(); });
   $('#f-acc', app).addEventListener('change', e => { p.appearance.accessory = e.target.value; updateSide(); });
+  $('#f-body', app).addEventListener('change', e => { if (e.target.value) p.appearance.mixamo = e.target.value; else delete p.appearance.mixamo; updateSide(); });
   $('#arch', app).addEventListener('change', e => { p.archetypeOverride = e.target.value; updateSide(); });
 
   if (locked) {
@@ -263,8 +271,27 @@ export function renderCreator(app, id) {
       if (copy) { toast('Duplicated — now editing the copy'); done(); location.hash = `#/edit/${copy.id}`; }
     });
   }
+  // live 3D preview: rebuilt (after a short pause) when anything that changes the body changes
+  let pv = null, pvKey = '', pvTimer = 0, alive = true, building = false;
+  const bodyKey = () => JSON.stringify([p.heightIn, p.wingspanIn, p.weightLb, p.hand, p.position, p.appearance, p.attributes.strength, p.attributes.vertical]);
+  const rebuild = async () => {
+    if (!alive || building) return;
+    const key = bodyKey(); if (key === pvKey) return;
+    building = true; pvKey = key;
+    try {
+      pv?.dispose(); pv = null;
+      const { mountPreview } = await import('./mixamo.js');
+      const el = $('#pv3d', app); if (!el || !alive) return;
+      pv = await mountPreview(el, { player: { ...structuredClone(p), id: p.id || 'preview' } });
+      if (!alive) { pv.dispose(); pv = null; }
+    } catch (e) { const el = $('#pv3d', app); if (el) el.innerHTML = `<p class="muted" style="padding:14px;font-size:13px">3D preview unavailable: ${esc(e.message || e)}</p>`; }
+    finally { building = false; if (alive && bodyKey() !== pvKey) { pvKey = ''; schedule(); } }
+  };
+  const schedule = () => { clearTimeout(pvTimer); pvTimer = setTimeout(rebuild, 600); };
+  const origUpdate = updateSide;
+  updateSide = () => { origUpdate(); schedule(); };
   updateSide();
-  return done;
+  return () => { alive = false; clearTimeout(pvTimer); pv?.dispose(); done(); };
 }
 
 function shrinkPhoto(file, size) {

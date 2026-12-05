@@ -197,3 +197,30 @@ export async function adminAccounts() {
   const c = await getClient();
   return ensure(await c.rpc('admin_accounts')) || [];
 }
+
+// ---------------- 3D characters (admin uploads them on the Characters page; everyone downloads them) ----------------
+// Needs supabase/characters.sql (the "characters" table + public "characters" storage bucket).
+export async function listCharacters() {
+  const c = await getClient();
+  const rows = ensure(await c.from('characters').select('id,name,path,size_bytes,updated_at').order('created_at')) || [];
+  return rows.map(r => ({
+    id: r.id, name: r.name, path: r.path, size: r.size_bytes,
+    // the version in the URL makes browsers fetch a replaced file instead of an old cached one
+    url: `${c.storage.from('characters').getPublicUrl(r.path).data.publicUrl}?v=${Date.parse(r.updated_at) || 0}`,
+  }));
+}
+export async function uploadCharacter(id, name, blob) {
+  const c = await getClient();
+  const path = `${id}.glb`;
+  ensure(await c.storage.from('characters').upload(path, blob, { upsert: true, contentType: 'model/gltf-binary', cacheControl: '31536000' }));
+  ensure(await c.from('characters').upsert({ id, name, path, size_bytes: blob.size, updated_at: new Date().toISOString() }));
+}
+export async function renameCharacter(id, name) {
+  const c = await getClient();
+  ensure(await c.from('characters').update({ name }).eq('id', id));
+}
+export async function deleteCharacter(id, path) {
+  const c = await getClient();
+  ensure(await c.storage.from('characters').remove([path || `${id}.glb`]));
+  ensure(await c.from('characters').delete().eq('id', id));
+}

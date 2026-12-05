@@ -160,8 +160,35 @@ export class MixamoPlayer {
 const MODE_KEY = 'grade2k.mixamo.body2';
 // The game's built-in Mixamo characters. Each player always gets the same one (picked from their id), so
 // everyone looks a bit different and every friend sees the same body on the same player.
-export const CHARACTERS = ['assets/mixamo/character.glb'];
-export const SHARED_CHARACTER_URL = CHARACTERS[0];
+// To add one: put its .glb in assets/mixamo/ and add a line here. `id` never changes (players save it).
+// Characters the admin uploads on the Characters page (stored in Supabase) are added to this list for everyone.
+const BUILT_IN = [
+  { id: 'ch38', name: 'Character 1', url: 'assets/mixamo/character.glb' },
+];
+export const CHARACTERS = [...BUILT_IN];
+const CLOUD_KEY = 'grade2k.characters';
+const setCloud = (list) => { CHARACTERS.splice(BUILT_IN.length, Infinity, ...list.filter(c => c && c.id && c.url && !BUILT_IN.some(b => b.id === c.id)).map(c => ({ ...c, cloud: true }))); };
+try { setCloud(JSON.parse(localStorage.getItem(CLOUD_KEY) || '[]')); } catch {}   // last known list, right away
+let cloudLoad = null;
+/** Fetch the uploaded characters (once per page load unless fresh). Never throws; resolves to CHARACTERS. */
+export function loadCloudCharacters(fresh = false) {
+  if (cloudLoad && !fresh) return cloudLoad;
+  cloudLoad = (async () => {
+    try {
+      const { isConfigured, listCharacters } = await import('../cloud/cloud.js');
+      if (!isConfigured()) return CHARACTERS;
+      const list = await Promise.race([listCharacters(), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 5000))]);
+      setCloud(list);
+      try { localStorage.setItem(CLOUD_KEY, JSON.stringify(list)); } catch {}
+    } catch (e) { console.warn('characters', e.message || e); }
+    return CHARACTERS;
+  })();
+  return cloudLoad;
+}
+/** Characters page: try out a file before it's uploaded (only this browser). */
+export function addTempCharacter(id, name, url) { removeTempCharacter(id); CHARACTERS.push({ id, name, url, temp: true }); }
+export function removeTempCharacter(id) { const i = CHARACTERS.findIndex(c => c.id === id && c.temp); if (i >= 0) CHARACTERS.splice(i, 1); }
+export const SHARED_CHARACTER_URL = CHARACTERS[0].url;
 export const mixamoBodyMode = () => localStorage.getItem(MODE_KEY) || 'all';
 export const setMixamoBodyMode = (m) => localStorage.setItem(MODE_KEY, m);
 // the character's own realistic face by default; the old game-made head only if someone turns it back on
@@ -172,11 +199,15 @@ const templates = new Map();   // key -> loaded model
 const loading = new Map();     // key -> promise
 const hash = (s) => { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
 /** Which built-in character a player gets (same answer on every computer). */
-export const characterFor = (player) => {
-  const pick = player?.appearance?.mixamo;
-  if (Number.isInteger(pick) && pick >= 0 && pick < CHARACTERS.length) return CHARACTERS[pick];
+export const characterInfo = (player) => {
+  const pick = player?.appearance?.mixamo;           // chosen in the player editor (a character id), or automatic
+  const byId = CHARACTERS.find(c => c.id === pick);
+  if (byId) return byId;
+  if (Number.isInteger(pick) && CHARACTERS[pick]) return CHARACTERS[pick];
   return CHARACTERS[hash(player?.baseId || player?.id || player?.name || '') % CHARACTERS.length];
 };
+export const characterFor = (player) => characterInfo(player).url;
+const picked = (player) => !!player?.appearance?.mixamo && CHARACTERS.some(c => c.id === player.appearance.mixamo);
 async function loadModel(key, src) {
   if (templates.has(key)) return templates.get(key);
   if (loading.has(key)) return loading.get(key);
@@ -200,11 +231,12 @@ async function uploaded() { const f = await getAllSlots().catch(() => ({})); ret
  */
 export async function prepareMixamoBody({ url = null, force = false, players = null } = {}) {
   if (!url && mixamoBodyMode() === 'off' && !force) return null;
+  await loadCloudCharacters();   // so every computer agrees on who looks like whom
   try {
     if (url) return await loadModel(url, { url });
     const up = await uploaded();
-    if (up) return await loadModel(`slot:${up.at}`, up);
-    const urls = players ? [...new Set(players.map(characterFor))] : [CHARACTERS[0]];
+    if (up && !players?.some(p => picked(p))) return await loadModel(`slot:${up.at}`, up);
+    const urls = players ? [...new Set(players.map(characterFor))] : [CHARACTERS[0].url];
     const ms = await Promise.all(urls.map(u => loadModel(u, { url: u }).catch(e => { console.warn('Mixamo character', u, e); return null; })));
     return ms.find(Boolean) || null;
   } catch (e) { console.warn('Mixamo character', e); if (force) throw e; return null; }
@@ -212,15 +244,17 @@ export async function prepareMixamoBody({ url = null, force = false, players = n
 /** Start downloading the built-in characters in the background so the first game doesn't wait for them. */
 export function preloadMixamoBody() {
   if (mixamoBodyMode() === 'off') return;
-  (async () => { for (const u of CHARACTERS) await loadModel(u, { url: u }).catch(() => {}); })();
+  // the default body + the list of uploaded ones (each game downloads the characters it actually needs)
+  (async () => { await loadCloudCharacters(); await loadModel(CHARACTERS[0].url, { url: CHARACTERS[0].url }).catch(() => {}); })();
 }
 /** Give a game character a Mixamo body (if Mixamo bodies are on for this player). */
 export async function attachMixamoBody(char, player, { mine = false, shadows = true } = {}) {
   const mode = mixamoBodyMode();
   if (mode === 'off' || (mode === 'me' && !mine)) return null;
-  const up = await uploaded();
+  // a character picked for this player (player editor / Characters page) beats a "try my own" upload
+  const up = picked(player) ? null : await uploaded();
   const u = characterFor(player);
-  const template = up ? templates.get(`slot:${up.at}`) : (templates.get(u) || await loadModel(u, { url: u }).catch(() => null));
+  const template = up ? (templates.get(`slot:${up.at}`) || await loadModel(`slot:${up.at}`, up).catch(() => null)) : (templates.get(u) || await loadModel(u, { url: u }).catch(() => null));
   if (!template) return null;
   const { MixamoBody } = await import('./character/retarget.js');
   const ap = player.appearance || {};
