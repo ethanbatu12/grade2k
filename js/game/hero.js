@@ -1,6 +1,6 @@
 // Main-menu backdrop: a spinning ball over a spotlit slice of hardwood.
 import * as THREE from 'three';
-import { ballTexture, ballMaterial } from './textures.js';
+import { signedBallMaterial } from './textures.js';
 
 export function mountHero(el) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -12,7 +12,7 @@ export function mountHero(el) {
   camera.position.set(0, 0.6, 4.2);
   camera.lookAt(0, 0.3, 0);
 
-  const ball = new THREE.Mesh(new THREE.SphereGeometry(0.75, 64, 40), ballMaterial());
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(0.75, 64, 40), signedBallMaterial());
   ball.position.set(0.6, 0.55, 0);
   scene.add(ball);
   const floor = new THREE.Mesh(new THREE.CircleGeometry(3.2, 48), new THREE.MeshStandardMaterial({ color: '#c98d55', roughness: 0.5 }));

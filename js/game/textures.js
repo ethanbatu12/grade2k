@@ -187,6 +187,54 @@ export function ballMaterial() {
   return new THREE.MeshStandardMaterial({ map, bumpMap: bump, bumpScale: 0.6, roughness: 0.62, metalness: 0 });
 }
 
+/**
+ * The menu ball: the same ball, autographed in marker. Handwritten-style names (drawn with script fonts —
+ * not copies of anyone's real signature). Returns the material at once; the ink goes on as soon as the
+ * handwriting fonts have loaded.
+ */
+const AUTOGRAPHS = [
+  { name: 'Michael Jordan', num: '23', font: 'Mr Dafoe', size: 64, lon: 0.10, lat: -0.30, rot: -0.12, ink: '#141414' },
+  { name: 'LeBron James', num: '23', font: 'Homemade Apple', size: 38, lon: 0.30, lat: 0.26, rot: 0.08, ink: '#1a1a2e' },
+  { name: 'Stephen Curry', num: '30', font: 'Herr Von Muellerhoff', size: 66, lon: 0.62, lat: -0.30, rot: -0.06, ink: '#0f1c3f' },
+  { name: 'Kobe Bryant', num: '24', font: 'Mr Dafoe', size: 64, lon: 0.86, lat: 0.30, rot: 0.1, ink: '#141414' },
+  { name: "Shaquille O'Neal", num: '34', font: 'Homemade Apple', size: 34, lon: 0.58, lat: 0.64, rot: -0.04, ink: '#2a1a0a' },
+];
+export function signedBallMaterial() {
+  const { map, bump } = ballMaps();
+  const W = map.image.width, H = map.image.height;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d'); g.drawImage(map.image, 0, 0);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  const mat = new THREE.MeshStandardMaterial({ map: tex, bumpMap: bump, bumpScale: 0.6, roughness: 0.62, metalness: 0 });
+  const fonts = [...new Set(AUTOGRAPHS.map(a => a.font))];
+  const ready = document.fonts ? Promise.all(fonts.map(f => document.fonts.load(`64px "${f}"`))).catch(() => {}) : Promise.resolve();
+  Promise.race([ready, new Promise(r => setTimeout(r, 4000))]).then(() => {
+    for (const a of AUTOGRAPHS) {
+      const x = a.lon * W, y = H / 2 - a.lat * H / 2;
+      // the texture squeezes sideways toward the top and bottom of the ball: widen to keep the writing round
+      const sx = 1 / Math.max(0.45, Math.cos(a.lat * Math.PI / 2));
+      for (const dx of [-W, 0, W]) {                  // wrap around the back of the ball
+        g.save(); g.translate(x + dx, y); g.rotate(a.rot); g.scale(sx, 1);
+        g.font = `${a.size}px "${a.font}", cursive`; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.lineJoin = 'round'; g.lineCap = 'round';
+        // marker ink: a slight bleed into the leather, then the stroke
+        g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillText(a.name, 1.2, 1.2);
+        g.fillStyle = a.ink; g.fillText(a.name, 0, 0);
+        g.lineWidth = 0.8; g.strokeStyle = a.ink; g.strokeText(a.name, 0, 0);
+        // a quick underline swoosh and the jersey number
+        const w = g.measureText(a.name).width;
+        g.beginPath(); g.moveTo(-w * 0.45, a.size * 0.42); g.quadraticCurveTo(0, a.size * 0.62, w * 0.5, a.size * 0.3);
+        g.lineWidth = 2.4; g.stroke();
+        g.font = `${Math.round(a.size * 0.55)}px "${a.font}", cursive`; g.textAlign = 'left';
+        g.fillText(a.num, w * 0.5 + 6, a.size * 0.36);
+        g.restore();
+      }
+    }
+    tex.needsUpdate = true;
+  });
+  return mat;
+}
+
 /** Jersey number decal. */
 export function numberTexture(num, color, accent, name) {
   const c = document.createElement('canvas');
