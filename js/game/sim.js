@@ -104,13 +104,13 @@ export class GameSim {
   holder() { return this.ball.heldBy ? this.actorById(this.ball.heldBy) : null; }
 
   /** Info the HUD needs about what a finish would be right now. only: 'dunk' | 'layup' | null (either). */
-  finishOption(actor, only = null) {
+  finishOption(actor, only = null, driving = false) {
     if (!actor.hasBall || actor.action || !actor.onGround) return null;
     const h = this.targetHoop(actor);
     const d = len2(h.x - actor.pos.x, h.z - actor.pos.z);
     const floater = actor.pkgs?.layup === 'floater';
     if (d > (floater ? 4.6 : 4.2) || d < 0.35) return null;
-    const speed = len2(actor.vel.x, actor.vel.z);
+    const speed = driving ? Math.max(2.5, len2(actor.vel.x, actor.vel.z)) : len2(actor.vel.x, actor.vel.z); // out of a euro: still on the move
     const a = actor.data.attributes;
     const dunkRating = speed > 2 ? a.drivingDunk : a.standingDunk;
     const canReach = actor.prof.reach + actor.prof.maxJump + (speed > 2 ? 0.1 : 0) >= HOOP.rimY + 0.12;
@@ -197,19 +197,25 @@ export class GameSim {
     const shootPressed = cmd.shoot && !a.prevShoot;
     const shootReleased = !cmd.shoot && a.prevShoot;
     a.prevShoot = cmd.shoot;
+    a.human = !!cmd.human;          // a person is playing this one (used to give human defenders a hand)
 
     // ---- passing (T): to the teammate that best matches the direction you're pushing / facing ----
     if (cmd.pass && a.hasBall && (!a.action || a.action.type === 'pumpfake')) this._pass(a, cmd);
 
     // ---- picked up your dribble (after a pump fake): pivot only; moving or dribbling again is a violation ----
+    const euroGather = this.time < (a.euroUntil || 0);
+    if (euroGather && cmd.move) cmd = { ...cmd, move: null };
     if (a.held && a.hasBall && !a.action) {
-      const off = len2(a.pos.x - a.heldSpot.x, a.pos.z - a.heldSpot.z);
+      const off = len2(a.pos.x - a.heldSpot.x, a.pos.z - a.heldSpot.z) - (euroGather ? 1.6 : 0);
+      // with violations on (games): re-dribbling / walking is called. Without them (practice): you just can't —
+      // the dribble stays picked up and your feet stay planted (pivot) until you shoot, finish or pass
       if (cmd.move && DRIBBLE_MOVES[cmd.move]) {
-        a.held = false; cmd = { ...cmd, move: null };
-        if (this.violations) { this.emit('violation', { actorId: a.id, kind: 'double dribble' }); return; }
+        cmd = { ...cmd, move: null };
+        if (this.violations) { a.held = false; this.emit('violation', { actorId: a.id, kind: 'double dribble' }); return; }
       } else if (off > 0.7) {
-        a.held = false;
-        if (this.violations) { this.emit('violation', { actorId: a.id, kind: 'travel' }); return; }
+        if (this.violations) { a.held = false; this.emit('violation', { actorId: a.id, kind: 'travel' }); return; }
+        const dx = a.pos.x - a.heldSpot.x, dz = a.pos.z - a.heldSpot.z, d = len2(dx, dz) || 1, lim = 0.7 + (euroGather ? 1.6 : 0);
+        a.pos.x = a.heldSpot.x + dx / d * lim; a.pos.z = a.heldSpot.z + dz / d * lim; a.vel.x = 0; a.vel.z = 0;
       }
     }
 
@@ -230,6 +236,16 @@ export class GameSim {
       else if (pm === 'fade') this._startJumper(a, hoop, 'fade');
       else if (pm && a.moveCd <= 0) this._startMove(a, pm, cmd, hoop);
       if (a.action) { a.posting = false; a.postBlock = true; } // let go of R to post up again
+    } else if (!a.action && a.onGround && a.hasBall && euroGather && (cmd.finish || shootPressed || (cmd.shoot && a.queuedShot))) {
+      a.queuedShot = 0; a.euroUntil = 0;
+      const opt = cmd.finish ? this.finishOption(a, cmd.human ? 'layup' : null)
+        : cmd.human ? (this.finishOption(a, 'dunk', true) || this.finishOption(a, 'layup', true)) : this.finishOption(a, null, true);
+      if (opt) {
+        // the euro's momentum carries into the finish (a driving layup / dunk, not a standing one)
+        const hx = hoop.x - a.pos.x, hz = hoop.z - a.pos.z, hl = len2(hx, hz) || 1, v = Math.max(2.6, len2(a.vel.x, a.vel.z));
+        a.vel.x = hx / hl * v; a.vel.z = hz / hl * v; a.held = false;
+        this._startFinish(a, opt.kind, hoop);
+      } else this._startJumper(a, hoop);
     } else if (!a.action && a.onGround && a.hasBall) {
       if (cmd.finish) {
         // people: the finish key (G) is layups / floaters only — dunks are on the shoot key (E)
@@ -294,6 +310,13 @@ export class GameSim {
           this.emit('reboundJump', { actorId: a.id });
         }
       }
+      if (!a.hasBall && !(a.reboundUntil > this.time)) {
+        // contest / block jump: straight UP (not a long flight forward), a quicker hop — so you're back down and
+        // can guard again sooner. Good shot blockers still get up well.
+        a.vel.x *= 0.3; a.vel.z *= 0.3;
+        a.vel.y = Math.sqrt(2 * GRAVITY * prof.maxJump * (0.58 + 0.12 * Math.min(1, (a.data.attributes.block ?? 60) / 100)));
+        a.contestJump = true;
+      }
       this.emit('jump', { actorId: a.id });
     }
 
@@ -312,11 +335,12 @@ export class GameSim {
     if (hard) a.energy = Math.max(0, a.energy - prof.staminaDrain * 0.6 * dt);          // running hard tires you out
     else a.energy = Math.min(1, a.energy + prof.staminaRegen * dt * (moving ? 0.6 : 1.2)); // walk or stand to get it back
     const tired = a.energy < 0.3 ? 0.78 + a.energy * 0.73 : 1;
-    const freeRate = 0.9 + 0.0022 * (at.speed ?? 60);
+    // Speed rating sets how fast you run: ~86% of the base for a 30, ~98% for a 60, ~114% for a 99
+    const freeRate = 0.74 + 0.004 * (at.speed ?? 60);
     // with the ball: speed-with-ball AND handles — a shaky dribbler can't run with it (~71% of top speed for a
     // 20/20 handler, ~106% for 99/99), and nobody is faster with the ball than without it
     const rate = a.hasBall ? Math.min(freeRate * 0.98, 0.62 + 0.0032 * (at.speedWithBall ?? 60) + 0.0012 * (at.ballHandle ?? 60))
-      : a.defending ? 0.88 + 0.0012 * ((at.speed ?? 60) + (at.perimeterDefense ?? 60))
+      : a.defending ? (0.76 + 0.002 * ((at.speed ?? 60) + (at.perimeterDefense ?? 60))) * (a.human ? 1.07 : 1)
       : freeRate;
     // defense: in stance you slide at full speed with your hands out, and a ball handler right in front of
     // you (between him and the rim) is slowed down — better defenders slow him more; dribble moves beat it
@@ -329,11 +353,11 @@ export class GameSim {
         const ox = o.pos.x - a.pos.x, oz = o.pos.z - a.pos.z, d = len2(ox, oz);
         if (d > 1.6 || (ox * hx + oz * hz) / (d * hl || 1) < 0.2) continue; // close and in front
         const edge = ((o.data.attributes.perimeterDefense ?? 60) - (a.data.attributes.ballHandle ?? 60)) / 100;
-        contain = Math.min(contain, Math.max(0.5, Math.min(0.8, 0.64 - edge * 0.3 + (d - 0.9) * 0.12)));
+        contain = Math.min(contain, Math.max(0.5, Math.min(0.8, 0.64 - edge * 0.3 + (d - 0.9) * 0.12 - (o.human ? 0.05 : 0))));
       }
     }
     a.contained = contain < 1;
-    const top = a.held && a.hasBall ? 1.4 : a.posting ? RUN_SPEED * (0.22 + 0.1 * prof.post) * tired
+    const top = a.held && a.hasBall ? 0.45 : a.posting ? RUN_SPEED * (0.22 + 0.1 * prof.post) * tired
       : RUN_SPEED * rate * tired * contain * (this.time < (a.screenedUntil || 0) ? 0.3 : 1) * (this.time < (a.beatUntil || 0) ? 0.3 : 1);
 
     if (a.action && (a.action.type === 'layup' || a.action.type === 'dunk' || a.action.type === 'move')) {
@@ -391,10 +415,10 @@ export class GameSim {
     // integrate
     const hanging = this.time < (a.hangUntil || 0);
     if (hanging) { a.vel.x = 0; a.vel.y = 0; a.vel.z = 0; }
-    else if (!a.onGround) a.vel.y -= GRAVITY * dt;
+    else if (!a.onGround) { a.vel.y -= GRAVITY * dt; if (a.contestJump) { a.vel.x *= Math.max(0, 1 - 4 * dt); a.vel.z *= Math.max(0, 1 - 4 * dt); } }
     a.pos.x += a.vel.x * dt; a.pos.y += a.vel.y * dt; a.pos.z += a.vel.z * dt;
     if (a.pos.y <= 0 && !a.onGround) {
-      a.pos.y = 0; a.vel.y = 0; a.onGround = true; a.landT = this.time;
+      a.pos.y = 0; a.vel.y = 0; a.onGround = true; a.landT = this.time; a.contestJump = false;
       this.emit('land', { actorId: a.id });
       // jumped with the ball and came down still holding it (no shot, no pass): traveling
       if (a.jumpedWithBall && a.hasBall && !a.action && this.violations) this.emit('violation', { actorId: a.id, kind: 'travel' });
@@ -586,6 +610,8 @@ export class GameSim {
           a.dribblePhase = Math.acos(Math.max(0, Math.min(1, (endY - BALL.r) / (handY - BALL.r))));
         }
         a.action = null; a.lastMoveEnd = this.time;
+        // the euro is a gather: the dribble is over — next is the finish (E dunk / layup, G layup) or a pass
+        if (act.move === 'euro' && a.hasBall) { a.held = true; a.heldSpot = { x: a.pos.x, z: a.pos.z }; a.euroUntil = this.time + 0.75; a.queuedMove = null; }
         // cooldown: two moves flow straight into each other; past that, chaining gets slower (no spamming) —
         // better handlers recover sooner
         // free combos: an elite handler strings 3 moves together, an average one 2, a weak one just 1
@@ -890,7 +916,7 @@ export class GameSim {
       const pd = o.data.attributes.perimeterDefense ?? 60;
       const lateral = type === 'cross' || type === 'btl' ? 1 : type === 'hesi' || type === 'spin' ? 0.9 : type === 'btb' ? 0.8 : 0.6;
       const p = Math.max(0.08, Math.min(0.85, (0.12 + (at.ballHandle - pd) * 0.008 + h * h * 0.6 + Math.min(chain, 2) * 0.05 - fade * 0.7) * lateral));
-      if (this.rng() < p) o.beatUntil = this.time + (0.2 + 0.45 * h * h) * (0.8 + 0.4 * this.rng()) * lateral * (1 - 0.5 * fade);
+      if (this.rng() < p * (o.human ? 0.7 : 1)) o.beatUntil = this.time + (0.2 + 0.45 * h * h) * (0.8 + 0.4 * this.rng()) * lateral * (1 - 0.5 * fade) * (o.human ? 0.8 : 1);
     }
     // nearby defenders guess wrong sometimes
     for (const o of this.actors) {
@@ -903,7 +929,7 @@ export class GameSim {
       const edge = M.post
         ? (at.strength - o.data.attributes.strength) * 0.004 + (at.closeShot - o.data.attributes.interiorDefense) * 0.003 + h * 0.08
         : (at.ballHandle - pd) * 0.006;
-      const p = Math.max(0.02, Math.min(0.55, 0.04 + edge + M.ankle * (0.5 + h) + Math.min(chain, 2) * 0.05 + (len2(o.vel.x, o.vel.z) > 2.5 ? 0.06 : 0)));
+      const p = Math.max(0.02, Math.min(0.55, 0.04 + edge + M.ankle * (0.5 + h) + Math.min(chain, 2) * 0.05 + (len2(o.vel.x, o.vel.z) > 2.5 ? 0.06 : 0))) * (o.human ? 0.7 : 1);
       if (this.rng() < p) {
         o.stumble = 0.6 + this.rng() * 0.6; o.vel.x *= 0.2; o.vel.z *= 0.2;
         a.stats.ankles = (a.stats.ankles || 0) + 1;
@@ -1131,7 +1157,7 @@ export class GameSim {
     const ballSide = db < d ? 0.12 : -0.05;                    // reaching at the exposed ball vs. through the body
     const low = this.ball.pos.y < h.prof.heightM * 0.35 ? -0.04 : 0.04; // ball at the top of the bounce is easier
     const loose = (0.5 - (h.prof.handle ?? 0.5)) * 0.12;       // shaky handles cough it up
-    let p = 0.2 + (st - bh) * 0.006 + ballSide + low + loose + (reach - d) * 0.12;
+    let p = 0.2 + (st - bh) * 0.006 + ballSide + low + loose + (reach - d) * 0.12 + (a.human ? 0.04 : 0);
     if (h.action && h.action.type === 'move') {
       // reaching in while he's mid-move: that's how ankles get broken
       const M = MOVES[h.action.move];
@@ -1140,7 +1166,7 @@ export class GameSim {
         const at = h.data.attributes, sk = h.action.skill ?? 0.5;
         const edge = M.post ? (at.strength - a.data.attributes.strength) * 0.004 + (at.closeShot - a.data.attributes.interiorDefense) * 0.003
           : (at.ballHandle - a.data.attributes.perimeterDefense) * 0.006;
-        const pa = Math.max(0.03, Math.min(0.5, 0.06 + edge + M.ankle * (0.5 + sk)));
+        const pa = Math.max(0.03, Math.min(0.5, 0.06 + edge + M.ankle * (0.5 + sk))) * (a.human ? 0.7 : 1);
         if (this.rng() < pa) {
           a.stumble = 0.6 + this.rng() * 0.6; a.vel.x *= 0.2; a.vel.z *= 0.2;
           h.stats.ankles = (h.stats.ankles || 0) + 1;

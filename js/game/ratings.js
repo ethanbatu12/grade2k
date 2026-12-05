@@ -184,7 +184,10 @@ export function aimPoint(hoop, from, make, badness, rng = Math.random) {
   } else {
     // short / long misses are more common than left / right
     // close-range misses need a bigger miss to not just roll in off a soft touch
-    const mag = (0.2 + rng() * 0.14) * (badness > 0.7 ? 1.9 : 1) * (d < 2.5 ? 1.35 : 1);
+    // most misses clank off the rim / backboard; only some of the very worst releases are true airballs
+    let mag = (0.18 + rng() * 0.13) * (d < 2.5 ? 1.3 : 1);
+    if (badness > 0.7) mag *= rng() < 0.22 ? 1.9 : 1.15;
+    else mag *= 1 + 0.15 * badness;
     const t = rng() < 0.7 ? (rng() < 0.5 ? 0 : Math.PI) + (rng() - 0.5) * 0.8 : (rng() < 0.5 ? 1 : -1) * Math.PI / 2 + (rng() - 0.5) * 0.6;
     along = Math.cos(t) * mag; side = Math.sin(t) * mag;
   }

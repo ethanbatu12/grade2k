@@ -87,11 +87,19 @@ export class CpuBrain {
     const toHx = hoop.x - me.pos.x, toHz = hoop.z - me.pos.z, dist = len(toHx, toHz);
     // streetball: after a defensive rebound or steal, take it back past the arc first
     if (this.match && this.match.mustClear(me.team)) {
-      const k = (COURT.threeR + 0.8) / Math.max(dist, 0.1);
-      this.move(cmd, hoop.x - toHx * k, hoop.z - toHz * k, true);
+      // take it back past the arc — out toward the top / wings, never into a corner (from the baseline the
+      // straight-out point is out of bounds, and the CPU would stand in the corner holding the ball)
+      const ox = -Math.sign(hoop.x || 1), ux = me.pos.x - hoop.x, uz = me.pos.z - hoop.z;
+      const th = Math.max(-0.9, Math.min(0.9, Math.atan2(uz, ux * ox)));
+      const R = COURT.threeR + 1.0;
+      this.move(cmd, hoop.x + ox * Math.cos(th) * R, hoop.z + Math.sin(th) * R, true);
       return cmd;
     }
     const cover = sim.coverage(me);
+    // holding the ball too long (standing around / jab-stepping in a corner): make something happen
+    if (this.holdFor !== sim.ball.heldBy) { this.holdFor = sim.ball.heldBy; this.holdT = 0; this.stallAt = 2.5 + rng() * 2; }
+    this.holdT += dt;
+    const stalled = this.holdT > this.stallAt;
     // whichever runs out first: the shot clock or the game clock (end of a quarter)
     const clock = this.match ? Math.min(this.match.shotClock, this.match.gameClock ?? 99) : 99;
     // never jack it up from way out: only inside this player's range, unless time is about to run out
@@ -153,7 +161,12 @@ export class CpuBrain {
       const beatDefender = !opp || oppBetween < 0.2 || oppD > 2.4 ||
         (rng() < 0.35 + (a.ballHandle + a.speedWithBall - (opp.data.attributes.perimeterDefense * 2)) * 0.004);
       const canFinish = a.drivingLayup > 55 || a.drivingDunk > 60;
-      if (wantShoot && dist > 2.2) this.plan = 'shoot';
+      if (stalled) {
+        // been holding it a while: take an open look in range, otherwise attack the rim for a closer shot
+        this.plan = inRange && (open || dist < 5.5) && dist > 2.2 ? 'shoot' : 'drive';
+        this.driveSide = rng() < 0.5 ? 1 : -1; this.holdT = 0; this.stallAt = 2 + rng() * 2;
+      }
+      else if (wantShoot && dist > 2.2) this.plan = 'shoot';
       else if (dist < 3.2 && (oppD > 1.4 || oppBetween < 0.3)) this.plan = 'drive';
       else if (canFinish && beatDefender && rng() < 0.55 + d.iq * 0.2) { this.plan = 'drive'; this.driveSide = rng() < 0.5 ? 1 : -1; }
       else { this.plan = 'jab'; this.spot = this.pickSpot(hoop, rating); }
@@ -164,6 +177,7 @@ export class CpuBrain {
       if (me.onGround && len(me.vel.x, me.vel.z) < 2.5) { cmd.shoot = true; this.plan = null; }
       return cmd; // stop and rise up
     }
+    if (this.plan === 'drive' && dist < 3.6 && dist > 2.0 && !(a.drivingLayup > 55 || a.drivingDunk > 60) && !sim.autoFinish(me)) this.plan = 'shoot';
     if (this.plan === 'drive') {
       // euro step past a defender who's in the way on the drive
       if (opp && dist < 5 && dist > 2.2 && oppD < 2 && oppBetween > 0.3 && me.moveCd <= 0 && rng() < dt * 3 * (1 + a.drivingLayup / 60)) {
@@ -186,7 +200,7 @@ export class CpuBrain {
   pickSpot(hoop, rating) {
     const a = this.me.data.attributes;
     const r = a.threePoint > a.midRange + 5 ? COURT.threeR + 0.5 : a.midRange > 55 ? 5.2 : 3.6;
-    const ang = (this.rng() - 0.5) * Math.PI * 0.85;
+    const ang = (this.rng() - 0.5) * Math.PI * 0.6;   // wings / elbows / top of the key — not hiding in a deep corner
     return { x: hoop.x - Math.cos(ang) * r, z: Math.sin(ang) * r * 0.95 };
   }
 

@@ -98,6 +98,7 @@ export class TeamBrain extends CpuBrain {
     if (bestOpen > 2.2 && myOpen < 1.6) p = Math.max(p, 0.55); // I'm covered and he's open
     if (myDist > 15 && len(hoop.x - best.pos.x, hoop.z - best.pos.z) < myDist - 4 && bestOpen > 2.5) p = 0.6; // hit the man ahead
     if (clock < 5 && bestOpen > myOpen + 0.8) p = 0.7;
+    if ((this.holdT ?? 0) > 2.5) p = Math.max(p, 0.6);      // been holding it: move the ball
     return rng() < p * (0.5 + pa) * (0.6 + d.iq * 0.5) ? best : null;
   }
 
