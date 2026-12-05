@@ -65,6 +65,12 @@ const AIM = {
   clavR: ['RightArm', 'upperR'], upperR: ['RightForeArm', 'foreR'], foreR: ['RightHand', 'handR'], handR: ['RightHandMiddle1', null],
   thighL: ['LeftLeg', 'shinL'], shinL: ['LeftFoot', 'footL'], thighR: ['RightLeg', 'shinR'], shinR: ['RightFoot', 'footR'],
 };
+// arm / leg segments that take the player's own length: bone -> the game bone at its far end
+const LIMB = { upperL: 'foreL', foreL: 'handL', upperR: 'foreR', foreR: 'handR', thighL: 'shinL', shinL: 'footL', thighR: 'shinR', shinR: 'footR' };
+// two-bone chains solved so the hand / foot lands on the game's: root -> { mid, end }
+const IK = { upperL: { mid: 'foreL', end: 'handL' }, upperR: { mid: 'foreR', end: 'handR' }, thighL: { mid: 'shinL', end: 'footL' }, thighR: { mid: 'shinR', end: 'footR' } };
+const gw2 = (o, v) => o.getWorldPosition(v);
+const _t1 = new THREE.Vector3(), _t2 = new THREE.Vector3(), _t3 = new THREE.Vector3(), _t4 = new THREE.Vector3(), _t5 = new THREE.Vector3();
 const ORDER = ['hips', 'spine', 'chest', 'neck', 'head', 'clavL', 'upperL', 'foreL', 'handL', 'clavR', 'upperR', 'foreR', 'handR', 'thighL', 'shinL', 'footL', 'thighR', 'shinR', 'footR'];
 
 const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
@@ -78,14 +84,15 @@ const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _q2 = new THREE.Quater
 export function girth(g, d) {
   const b = d?.bulk ?? 0, m = d?.mus ?? 0;
   switch (g) {
-    case 'hips': return 1 + 0.38 * b + 0.04 * m;
-    case 'spine': return 1 + 0.45 * b + 0.08 * m;
-    case 'chest': return 1 + 0.28 * b + 0.18 * m;
-    case 'neck': return 1 + 0.16 * b + 0.14 * m;
-    case 'upperL': case 'upperR': return 1 + 0.22 * b + 0.32 * m;
-    case 'foreL': case 'foreR': return 1 + 0.1 * b + 0.22 * m;
-    case 'thighL': case 'thighR': return 1 + 0.32 * b + 0.12 * m;
-    case 'shinL': case 'shinR': return 1 + 0.12 * b + 0.08 * m;
+    // gentle and even from hips to chest (no balloon belly / hips); strength shows in the arms, chest and neck
+    case 'hips': return 1 + 0.18 * b + 0.03 * m;
+    case 'spine': return 1 + 0.22 * b + 0.06 * m;
+    case 'chest': return 1 + 0.17 * b + 0.12 * m;
+    case 'neck': return 1 + 0.1 * b + 0.1 * m;
+    case 'upperL': case 'upperR': return 1 + 0.14 * b + 0.2 * m;
+    case 'foreL': case 'foreR': return 1 + 0.08 * b + 0.14 * m;
+    case 'thighL': case 'thighR': return 1 + 0.18 * b + 0.08 * m;
+    case 'shinL': case 'shinR': return 1 + 0.08 * b + 0.05 * m;
     default: return 1;
   }
 }
@@ -165,16 +172,34 @@ export class MixamoBody {
     }
     this.object.updateMatrixWorld(true);
     // the game skeleton's rest world rotations (root not rotated yet) and the Mixamo bones' aligned rest rotations
-    this.align = {}; this.scale = {};
+    this.align = {}; this.scale = {}; this.rest = {}; this.dir = {}; this.len = {};
     for (const g of ORDER) {
       const mb = this.bones[MAP[g]]; if (!mb) continue;
       const qg = gb[g].getWorldQuaternion(new THREE.Quaternion());
       const qm = mb.getWorldQuaternion(new THREE.Quaternion());
       this.align[g] = qg.invert().multiply(qm);                  // offset: game rest → Mixamo rest
+      this.rest[g] = mb.position.clone();                        // the character's OWN joint offset (its proportions)
       mb.matrixWorld.decompose(_p, _q, _s);
-      // weight and strength make the body thicker: scale each bone across (local X/Z), never along its length (Y)
+      // which local axis runs along the bone (toward its child): the length axis
+      const childName = AIM[g]?.[0], child = childName && this.bones[childName];
+      let ax = 1;
+      if (child) {
+        const d = child.position.clone(); this.dir[g] = d.clone().normalize();
+        const a = [Math.abs(d.x), Math.abs(d.y), Math.abs(d.z)]; ax = a.indexOf(Math.max(...a));
+        if (a[ax] < 0.85 * d.length()) ax = -1;                  // not along one axis: don't stretch it
+      }
+      // weight and strength make the body thicker: scale each bone across, never along its length
       const w = girth(g, char.dims);
-      this.scale[g] = _s.clone().multiply(new THREE.Vector3(w, 1, w));
+      const sc = _s.clone(); for (let i = 0; i < 3; i++) if (i !== (ax < 0 ? 1 : ax)) sc.setComponent(i, sc.getComponent(i) * w);
+      // arms and legs take the player's own lengths (height / wingspan), so hands and feet land where the game puts them
+      if (LIMB[g] && child && ax >= 0) {
+        const gLen = gw(LIMB[g]).distanceTo(gw(g));
+        const mLen = child.getWorldPosition(new THREE.Vector3()).distanceTo(mb.getWorldPosition(new THREE.Vector3()));
+        const r = Math.max(0.8, Math.min(1.25, gLen / Math.max(1e-5, mLen)));
+        sc.setComponent(ax, sc.getComponent(ax) * r);
+        this.len[g] = mLen * r;
+      }
+      this.scale[g] = sc;
     }
     // hide the game's own meshes (the skeleton keeps working); optionally keep the player's own head
     this.hidden = [];
@@ -188,17 +213,46 @@ export class MixamoBody {
   }
 
   /** Copy the game skeleton's pose onto the Mixamo body. Call after the animator has updated. */
+  /**
+   * Copy the game skeleton's pose onto the character:
+   *  - every bone turns the way the game's bone turns
+   *  - the spine, neck, head and shoulders keep the character's OWN proportions (no squashed neck on a big player)
+   *  - arms and legs bend at the elbow / knee so the hands and feet still land exactly where the game puts them
+   *    (on the ball, planted on the floor), with the elbow / knee pointing where the game's does
+   */
   sync() {
     const gb = this.char.bones;
     if (!this.object.parent && this.char.root.parent) this.char.root.parent.add(this.object);
     this.char.root.updateMatrixWorld(true);
+    const target = {};                                            // where an IK'd limb bone should point
     for (const g of ORDER) {
       const mb = this.bones[MAP[g]]; if (!mb) continue;
       gb[g].matrixWorld.decompose(_p, _q, _s);
       _q.multiply(this.align[g]);                                 // game rotation + rest-pose correction
+      mb.parent.updateWorldMatrix(true, false);
+      // position: the hips follow the game; everything else hangs off its parent with the character's own offset
+      if (g !== 'hips') _p.copy(this.rest[g]).applyMatrix4(mb.parent.matrixWorld);
+      // arms / legs: solve the elbow / knee so the hand / foot reaches the game's hand / foot
+      const ik = IK[g];
+      if (ik && this.len[g] && this.len[ik.mid]) {
+        const S = _p, T = gw2(gb[ik.end], _t1), E = gw2(gb[ik.mid], _t2);
+        const a = this.len[g], b = this.len[ik.mid];
+        const d = _t3.subVectors(T, S); const L0 = d.length() || 1e-6; d.divideScalar(L0);
+        const L = Math.min(a + b - 1e-4, Math.max(Math.abs(a - b) + 1e-4, L0));
+        const pole = _t4.subVectors(E, S); pole.addScaledVector(d, -pole.dot(d));
+        if (pole.lengthSq() < 1e-10) pole.set(0, 0, 1).applyQuaternion(_q); pole.normalize();
+        const x = (a * a - b * b + L * L) / (2 * L), h = Math.sqrt(Math.max(0, a * a - x * x));
+        const J = _t5.copy(S).addScaledVector(d, x).addScaledVector(pole, h);
+        target[g] = J.clone(); target[ik.mid] = T.clone();
+      }
+      if (target[g] && this.dir[g]) {
+        // turn the bone (keeping the game's twist) so it points at its target
+        const cur = _a.copy(this.dir[g]).applyQuaternion(_q).normalize();
+        const want = _b.subVectors(target[g], _p).normalize();
+        _q.premultiply(_q2.setFromUnitVectors(cur, want));
+      }
       const sc = (g === 'head' && this.opts.keepHead) ? _s.copy(this.scale[g]).multiplyScalar(0.001) : this.scale[g];
       _m.compose(_p, _q, sc);
-      mb.parent.updateWorldMatrix(false, false);
       _m2.copy(mb.parent.matrixWorld).invert().multiply(_m);
       _m2.decompose(mb.position, mb.quaternion, mb.scale);
       mb.updateMatrixWorld(true);

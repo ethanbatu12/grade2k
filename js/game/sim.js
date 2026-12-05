@@ -144,7 +144,8 @@ export class GameSim {
       // stumbling from a move, can barely contest (that's how moves create open looks)
       const falling = !o.onGround && o.vel.y < -1.2;
       const bit = this.time < (o.bitUntil || 0); // went for a fake: out of position until he lands and recovers
-      const beaten = o.stumble > 0 ? 0.15 : bit ? 0.3 : falling ? 0.35 : 1;
+      const wrongFooted = this.time < (o.beatUntil || 0);          // a dribble move just got him leaning the wrong way
+      const beaten = o.stumble > 0 ? 0.15 : bit ? 0.3 : falling ? 0.35 : wrongFooted ? 0.5 : 1;
       const hands = (o.defending ? 1 : 0.7) * (0.7 + 0.5 * q) * (o.onGround ? 1 : falling ? 1 : 1.15) * beaten;
       c = Math.max(c, closeness * (0.5 + 0.5 * Math.max(0, inFront)) * hands);
     }
@@ -242,8 +243,16 @@ export class GameSim {
         else this._startJumper(a, hoop);
       } else if (cmd.move && a.moveCd <= 0 && MOVES[cmd.move] && !MOVES[cmd.move].post) {
         this._startMove(a, cmd.move, cmd, hoop);
+      } else if (a.queuedMove && this.time < a.queuedMove.until && a.moveCd <= 0) {
+        // a move pressed during the last one: go straight into it (combos)
+        const q = a.queuedMove; a.queuedMove = null;
+        this._startMove(a, q.move, { moveX: q.mx, moveZ: q.mz }, hoop);
       }
     }
+    // pressed a dribble move while still in one (or right after): remember it for a moment so it chains in
+    if (cmd.move && a.hasBall && MOVES[cmd.move] && !MOVES[cmd.move].post && ((a.action?.type === 'move' && a.action.t > 0) || (!a.action && a.moveCd > 0)))
+      a.queuedMove = { move: cmd.move, mx: cmd.moveX, mz: cmd.moveZ, until: this.time + 0.45 };
+    if (!a.hasBall) a.queuedMove = null;
     // ---- set a screen: V (spin) without the ball — plant your feet and wall off a defender ----
     if (!a.hasBall && cmd.move === 'spin' && !a.action && a.onGround && !a.defending && !(a.stumble > 0)) {
       const st = a.data.attributes?.strength ?? 60;
@@ -313,7 +322,7 @@ export class GameSim {
     }
     a.contained = contain < 1;
     const top = a.held && a.hasBall ? 1.4 : a.posting ? RUN_SPEED * (0.36 + 0.12 * prof.post) * tired
-      : RUN_SPEED * rate * tired * contain * (this.time < (a.screenedUntil || 0) ? 0.3 : 1);
+      : RUN_SPEED * rate * tired * contain * (this.time < (a.screenedUntil || 0) ? 0.3 : 1) * (this.time < (a.beatUntil || 0) ? 0.3 : 1);
 
     if (a.action && (a.action.type === 'layup' || a.action.type === 'dunk' || a.action.type === 'move')) {
       // scripted: take-off velocity (finishes) or the burst of a dribble move
@@ -547,16 +556,19 @@ export class GameSim {
       if (act.move === 'spin') a.facing = act.startFacing + act.spinDir * Math.PI * 2 * (k * k * (3 - 2 * k));
       if (act.move === 'stepback') a.facing = Math.atan2(hoop.x - a.pos.x, hoop.z - a.pos.z);
       if (!act.switched && k >= 0.5 && MOVES[act.move].switchHand) { a.dribbleHand *= -1; act.switched = true; }
-      if (k >= 1) {
+      // combo: the next move is already pressed — cut this one's follow-through and flow straight into it
+      const comboNow = k >= 0.72 && a.queuedMove && this.time < a.queuedMove.until && !MOVES[act.move].post && act.move !== 'stepback';
+      if (k >= 1 || comboNow) {
         // hand the ball back to the normal dribble without a pop: start the next bounce from where the move left it
         if (a.hasBall && !MOVES[act.move].post) {
           const endY = this._moveBallPos(a, act).y, sl = 1 - (a.prof.handle ?? 0.5), handY = a.prof.heightM * (0.45 + sl * 0.1);
           a.dribblePhase = Math.acos(Math.max(0, Math.min(1, (endY - BALL.r) / (handY - BALL.r))));
         }
         a.action = null; a.lastMoveEnd = this.time;
-        // cooldown: better handlers recover sooner; chaining move after move gets slower (no spamming)
-        a.moveCd = act.cd;
-        a.chainUntil = this.time + act.cd + 0.4;
+        // cooldown: two moves flow straight into each other; past that, chaining gets slower (no spamming) —
+        // better handlers recover sooner
+        a.moveCd = (a.chain || 0) < 2 ? 0 : act.cd;
+        a.chainUntil = this.time + Math.max(a.moveCd, 0.1) + 0.45;
         if (act.move === 'stepback') a.stepbackUntil = this.time + 0.9;
       }
       return;
@@ -808,7 +820,8 @@ export class GameSim {
     if (dl < 0.2) { dx = fx; dz = fz; dl = 1; }
     dx /= dl; dz /= dl;
     let bx = dx, bz = dz;
-    if (M.switchHand) { const s = -a.dribbleHand; bx = dx * 0.55 + rx * s * 0.85; bz = dz * 0.55 + rz * s * 0.85; }
+    // crossovers / between the legs push hard to the side to create space (behind the back a bit less)
+    if (M.switchHand) { const s = -a.dribbleHand, lat = type === 'cross' ? 1.15 : type === 'btl' ? 1.05 : 0.85; bx = dx * 0.5 + rx * s * lat; bz = dz * 0.5 + rz * s * lat; }
     if (type === 'stepback') { const hx = hoop.x - a.pos.x, hz = hoop.z - a.pos.z, hl = len2(hx, hz) || 1; bx = -hx / hl; bz = -hz / hl; }
     if (type === 'euro') { // based on the drive direction (or straight at the rim)
       const hx = hoop.x - a.pos.x, hz = hoop.z - a.pos.z, hl = len2(hx, hz) || 1;
@@ -838,6 +851,16 @@ export class GameSim {
     a.action = { type: 'move', move: type, t: 0, dur, bx, bz, speed, cd, sloppy: 1 - h, skill: h, euroSide: a.dribbleHand > 0 ? 1 : -1, startFacing: a.facing, startHand: a.dribbleHand, spinDir: a.dribbleHand > 0 ? -1 : 1, switched: false, released: false };
     a.energy = Math.max(0, a.energy - 0.035);
     this.emit('dribbleMove', { actorId: a.id, move: type, chain });
+    // a good move gets the defender leaning the wrong way for a beat (handles vs perimeter D): he slides slower and
+    // contests weaker while he recovers — that's the space a crossover creates. (A real ankle-break is below.)
+    if (!M.post) for (const o of this.actors) {
+      if (o.team === a.team || o.stumble > 0) continue;
+      const d = len2(o.pos.x - a.pos.x, o.pos.z - a.pos.z); if (d > 2.4) continue;
+      const pd = o.data.attributes.perimeterDefense ?? 60;
+      const lateral = type === 'cross' || type === 'btl' ? 1 : type === 'hesi' || type === 'spin' ? 0.9 : type === 'btb' ? 0.8 : 0.6;
+      const p = Math.max(0.08, Math.min(0.85, (0.3 + (at.ballHandle - pd) * 0.008 + h * 0.25 + Math.min(chain, 2) * 0.07) * lateral));
+      if (this.rng() < p) o.beatUntil = this.time + (0.28 + 0.34 * h) * (0.8 + 0.4 * this.rng()) * lateral;
+    }
     // nearby defenders guess wrong sometimes
     for (const o of this.actors) {
       if (o.team === a.team || o.action || o.stumble > 0) continue;

@@ -199,12 +199,14 @@ export class CpuBrain {
     cmd.defend = true;
     cmd.face = Math.atan2(h.pos.x - me.pos.x, h.pos.z - me.pos.z);
 
-    // contest / block shots
+    // contest / block shots — only real shots (and pump fakes, which look like one); a dribble move is NOT a shot:
+    // jumping at a crossover just hands the ball handler space
     const act = h.action;
-    if (act && !act.released) {
+    const shotLike = act && ['jumpshot', 'layup', 'dunk', 'pumpfake'].includes(act.type);
+    if (shotLike && !act.released) {
       if (this.lastOppAction !== act) {
         this.lastOppAction = act;
-        const willContest = rng() < d.contest * (0.6 + a.block / 250) && dist < 2.6;
+        const willContest = rng() < d.contest * (0.5 + a.block / 300) * (act.type === 'pumpfake' ? 0.6 : 1) && dist < 2.6;
         const delay = d.react * (0.6 + rng() * 0.6);
         this.jumpAt = willContest ? (act.type === 'jumpshot' ? Math.max(0.05, act.meter.duration * 0.55 - 0.12) + delay * 0.3 : delay * 0.5) : null;
       }
