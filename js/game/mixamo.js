@@ -164,8 +164,9 @@ export const CHARACTERS = ['assets/mixamo/character.glb'];
 export const SHARED_CHARACTER_URL = CHARACTERS[0];
 export const mixamoBodyMode = () => localStorage.getItem(MODE_KEY) || 'all';
 export const setMixamoBodyMode = (m) => localStorage.setItem(MODE_KEY, m);
-export const keepOwnHeads = () => localStorage.getItem(MODE_KEY + '.head') !== '0';
-export const setKeepOwnHeads = (v) => localStorage.setItem(MODE_KEY + '.head', v ? '1' : '0');
+// the character's own realistic face by default; the old game-made head only if someone turns it back on
+export const keepOwnHeads = () => localStorage.getItem(MODE_KEY + '.head2') === '1';
+export const setKeepOwnHeads = (v) => localStorage.setItem(MODE_KEY + '.head2', v ? '1' : '0');
 let cloneFn = null;
 const templates = new Map();   // key -> loaded model
 const loading = new Map();     // key -> promise

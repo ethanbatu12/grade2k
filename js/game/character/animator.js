@@ -100,6 +100,7 @@ export class CharacterAnimator {
     this.hipsOff = new THREE.Vector3();
     this.speed = 0;
     this.feet = { L: null, R: null };
+    this.gait = { L: null, R: null };
     this.ikW = { L: 0, R: 0 };
     this.wasGround = true; this.sinceLand = 9;
     this.lastShotRelease = -9;
@@ -139,11 +140,27 @@ export class CharacterAnimator {
     const defend = !!actor.defending;
     const hasBall = actor.hasBall;
     const move = smooth(0.15, 0.9, sp);
-    const run = smooth(2.2, 4.6, sp);
+    const run = smooth(1.5, 3.6, sp);
     const sprint = smooth(5.2, 7, sp);
-    const freq = sp < 0.1 ? 1 : Math.max(1.1, 0.95 + sp * 0.21) * (defend ? 1.3 : 1);
+    // stride cycles per second (one cycle = a left and a right step): ~120 steps/min walking, ~180 running
+    const freq = sp < 0.1 ? 1 : Math.min(1.6, Math.max(0.85, 0.8 + 0.13 * sp)) * (defend ? 1.3 : 1);
     this.phase += dt * Math.PI * 2 * freq * (ground ? 1 : 0.2);
     const ph = this.phase;
+    // ---- gait: each foot is planted for `duty` of the cycle (it stays put on the floor while the body
+    // passes over it) and swings the rest. Running has a flight phase: both feet are off the floor between steps.
+    const legLen0 = d.T + d.S;
+    const reach = 0.8 * legLen0;                                        // farthest a planted foot can travel under the hips
+    // running form (knee drive, heel kick, flight) only when going forward; sideways / defensive = a low shuffle
+    const side01 = sp > 0.05 ? Math.min(1, Math.abs(localLeft) / sp) : 0;
+    const legRun = run * (1 - side01 * side01) * (defend ? 0.25 : 1);
+    const dutyWant = lerp(0.62, 0.38, legRun) - 0.05 * sprint * (1 - side01);
+    const travelWant = sp * dutyWant / freq;
+    const duty = travelWant > reach ? Math.max(0.22, reach * freq / Math.max(sp, 0.01)) : dutyWant;
+    // sideways the feet push apart and back together (they never cross), so the step is short and it slides a bit
+    const travel = Math.min(travelWant, reach * (1 - side01) + 0.2 * H * side01) * move; // stance length (meters)
+    // 0 = this foot touches down (the left lands at ph = π/2: when the right arm is forward)
+    const gp = (s) => { const x = (ph - Math.PI / 2) / (Math.PI * 2) + (s === 'L' ? 0 : 0.5); return x - Math.floor(x); };
+    const stanceDip = (s) => { const p = gp(s); return p < duty ? Math.sin(Math.PI * p / duty) : 0; };
     const domR = !this.lefty; // dominant hand is the right (R bones) unless lefty
     const SH = domR ? 'R' : 'L', OFF = domR ? 'L' : 'R';
     const sideSign = (s) => (s === 'L' ? 1 : -1); // L bones are on +x
@@ -154,11 +171,12 @@ export class CharacterAnimator {
     const breathe = Math.sin(this.time * 1.7) * 0.02 * (1 - move);
     let hipsY = -0.004 * H, hipsZ = 0;
     // locomotion
-    const bob = (0.012 + 0.018 * run) * H * move * (0.5 - 0.5 * Math.cos(2 * ph));
-    hipsY -= (0.012 * move + 0.03 * run) * H + bob;
+    // hips drop as the leg takes the weight (mid-stance) and float up in the flight between steps
+    const bob = (0.01 + 0.022 * legRun) * H * move * Math.max(stanceDip('L'), stanceDip('R'));
+    hipsY -= (0.012 * move + 0.01 * run) * H + bob;
     T.hips[1] = -0.13 * Math.sin(ph) * move;
     T.hips[2] = 0.04 * Math.sin(ph) * move * (1 - run);
-    T.spine[0] = 0.04 + 0.1 * run + 0.06 * sprint;
+    T.spine[0] = 0.04 + 0.12 * run + 0.07 * sprint;
     T.chest[0] = breathe + 0.03 * run;
     T.chest[1] = 0.11 * Math.sin(ph) * move;
     const armAmp = lerp(0.3, 0.75, run) * move;
@@ -477,17 +495,29 @@ export class CharacterAnimator {
       if (fwPlan) return fwTarget(s);
       const side = sideSign(s);
       const off = s === 'L' ? 0 : Math.PI;
-      const wide = defend ? 0.16 * H : (hasBall ? 0.115 * H : 0.095 * H);
+      const wide = (defend ? 0.16 * H : (hasBall ? 0.115 * H : 0.095 * H)) * (footMode === 'stride' && !defend ? 1 - 0.5 * run : 1); // runners land almost in a line
       let x = side * wide, z = (s === 'L' ? 0.025 : -0.015) * H * (1 - move), y = d.ankleY;
       if (defend && !hasBall) z += (s === 'L' ? 0.06 : -0.03) * H;
-      if (footMode === 'stride' || footMode === 'planted') {
-        const sw = Math.sin(ph + off), cw = Math.cos(ph + off);
-        // body-relative foot travel: a real stride is long, but the feet only reach ~±0.4 leg lengths from the hips
-        const a = footMode === 'planted' ? 0 : Math.min(0.24 * stride, 0.36 * legLen) * move;
-        x += dirL.x * a * sw; z += dirL.y * a * sw;
-        const lift = (0.045 + 0.13 * run) * H * move * (footMode === 'planted' ? 0 : 1);
-        y += lift * Math.pow(Math.max(0, cw), 1.2);
-        z -= dirL.y * lift * 0.5 * Math.max(0, cw) * run; // heel kicks up behind when sprinting
+      this.gait[s] = { stance: true, k: 0, u: 0 };
+      if (footMode === 'stride' && travel > 0.001) {
+        const p = gp(s);
+        const ahead = travel * lerp(0.5, 0.4, legRun), behind = travel - ahead; // land a bit ahead, push off further back
+        let f, lift = 0;
+        if (p < duty) {
+          // planted: slides back under the body at exactly the body's speed, so it doesn't skate
+          const k = p / duty; f = ahead - travel * k;
+          this.gait[s] = { stance: true, k, u: 0 };
+          y += 0.07 * H * Math.sin(Math.max(0, (k - 0.6) / 0.4) * Math.PI / 2) * legRun; // heel rises at toe-off
+        } else {
+          // swing: the heel comes up behind (folding the leg), the knee drives through, the foot reaches out and lands
+          const u = (p - duty) / (1 - duty);
+          const e = smooth(0.12, 1, u);
+          f = -behind + (ahead + behind) * e;
+          lift = H * move * (0.035 + 0.17 * legRun + 0.05 * sprint * (1 - side01)) * Math.sin(Math.PI * Math.pow(u, 0.8));
+          f -= 0.06 * H * legRun * Math.sin(Math.PI * Math.min(1, u * 1.6)); // heel kick: the foot trails while it rises
+          this.gait[s] = { stance: false, k: 1, u };
+        }
+        x += dirL.x * f; z += dirL.y * f; y += lift;
       }
       if (!ground) {
         // hanging under the hips while airborne
@@ -513,14 +543,18 @@ export class CharacterAnimator {
     for (const s of ['L', 'R']) {
       const want = footTarget(s);
       if (!this.feet[s]) this.feet[s] = want.clone();
-      this.feet[s].lerp(want, damp(fwPlan ? 60 : ground ? 30 : 14, dt));
+      this.feet[s].lerp(want, damp(fwPlan ? 60 : ground ? (footMode === 'stride' ? 45 : 30) : 14, dt));
       const target = this.feet[s].clone().applyMatrix4(root.matrixWorld);
       const thigh = b['thigh' + s], shin = b['shin' + s], foot = b['foot' + s];
       thigh.getWorldPosition(t5);
       const pole = t5.clone().add(new THREE.Vector3(sideSign(s) * 0.15, 0, 1).applyQuaternion(root.quaternion));
       twoBone(thigh, shin, foot, target, pole);
       // keep the foot flat (slight toe-off while swinging)
-      const pitch = ground ? -0.25 * Math.max(0, Math.cos(ph + (s === 'L' ? 0 : Math.PI))) * move : 0.35;
+      // planted: flat, rolling up onto the toes at push-off · swinging: toes trail, then come up to land
+      const gs = this.gait[s] || { stance: true, k: 0, u: 0 };
+      const pitch = !ground ? 0.35 : footMode !== 'stride' ? 0
+        : gs.stance ? 0.55 * smooth(0.6, 1, gs.k) * legRun
+        : (0.6 * (1 - smooth(0, 0.45, gs.u)) - 0.18 * smooth(0.6, 1, gs.u)) * move;
       q1.setFromEuler(eul.set(pitch, 0, 0));
       q2.copy(root.quaternion).multiply(q1);
       foot.parent.getWorldQuaternion(q3).invert();

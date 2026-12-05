@@ -67,7 +67,8 @@ export function meterFor(p, kind, dist = 4, coverage = 0) {
     target: 0.82,                            // where the perfect release sits (0..1)
     window,                                  // half-width of the light green zone
     // dark green (perfect) is a sliver: ~a quarter of the green for a 75 shooter, and it shrinks fast when you're covered
-    dark: window * (0.2 + rating * 0.0014) * coverF * coverF * (p.form?.dark || 1),
+    // (divide the light-green form boost back out so the two boosts don't multiply together)
+    dark: window / (p.form?.window || 1) * (0.2 + rating * 0.0014) * coverF * coverF * (p.form?.dark || 1),
   };
 }
 

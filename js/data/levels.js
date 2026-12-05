@@ -48,27 +48,27 @@ export const ACHIEVEMENTS = [
 
 /**
  * Jump-shot forms. Your form improves as you level up:
- *  - every level adds a little to both green windows (up to +25% at level 51)
+ *  - every level adds a little to the green window (up to +8% at level 41)
  *  - better forms unlock at certain levels; pick one on your Profile.
  */
 export const FORMS = [
   { id: 'standard', name: 'Standard Form', level: 1, desc: 'Balanced, reliable release.', form: { window: 1, dark: 1, speed: 1 } },
-  { id: 'quick', name: 'Quick Trigger', level: 8, desc: 'Meter fills 12% faster — get it off before the defense arrives.', form: { window: 1, dark: 1, speed: 0.88 } },
-  { id: 'smooth', name: 'Smooth Stroke', level: 15, desc: 'Light green window 15% wider.', form: { window: 1.15, dark: 1, speed: 1 } },
-  { id: 'pure', name: 'Pure Form', level: 25, desc: 'Dark green (auto make) window 30% wider.', form: { window: 1, dark: 1.3, speed: 1 } },
-  { id: 'signature', name: 'Signature Jumper', level: 40, desc: '+15% light green, +25% dark green, 8% faster.', form: { window: 1.15, dark: 1.25, speed: 0.92 } },
+  { id: 'quick', name: 'Quick Trigger', level: 8, desc: 'Meter fills 6% faster — get it off before the defense arrives.', form: { window: 1, dark: 1, speed: 0.94 } },
+  { id: 'smooth', name: 'Smooth Stroke', level: 15, desc: 'Light green window 6% wider.', form: { window: 1.06, dark: 1, speed: 1 } },
+  { id: 'pure', name: 'Pure Form', level: 25, desc: 'Dark green (auto make) window 10% wider.', form: { window: 1, dark: 1.1, speed: 1 } },
+  { id: 'signature', name: 'Signature Jumper', level: 40, desc: '+5% light green, +8% dark green, 4% faster.', form: { window: 1.05, dark: 1.08, speed: 0.96 } },
 ];
-export const levelFormBonus = (level) => 1 + Math.min(0.25, (level - 1) * 0.005);
+export const levelFormBonus = (level) => 1 + Math.min(0.08, (level - 1) * 0.002);
 
 /**
  * Form upgrades: every level-up earns 1 form point to spend on your jump shot (max 10 per skill).
  */
 export const FORM_SKILLS = [
-  { id: 'release', name: 'Quick Release', desc: 'Meter fills 1.5% faster per point', max: 10 },
-  { id: 'window', name: 'Green Window', desc: 'Light green 2.5% wider per point', max: 10 },
-  { id: 'dark', name: 'Dark Green', desc: 'Dark green (auto make) 3% wider per point', max: 10 },
-  { id: 'height', name: 'High Release', desc: 'Release point higher — 4% harder to block per point', max: 10 },
-  { id: 'range', name: 'Deep Range', desc: 'Distance penalty starts 15 cm farther out per point', max: 10 },
+  { id: 'release', name: 'Quick Release', desc: 'Meter fills 0.6% faster per point', max: 10 },
+  { id: 'window', name: 'Green Window', desc: 'Light green 1% wider per point', max: 10 },
+  { id: 'dark', name: 'Dark Green', desc: 'Dark green (auto make) 1.2% wider per point', max: 10 },
+  { id: 'height', name: 'High Release', desc: 'Release point higher — 2% harder to block per point', max: 10 },
+  { id: 'range', name: 'Deep Range', desc: 'Distance penalty starts 6 cm farther out per point', max: 10 },
 ];
 export const formPoints = (profile) => {
   const level = levelFromXp(profile.xp || 0).level;
@@ -84,12 +84,13 @@ export function activeForm(profile) {
   const u = profile.formUpgrades || {};
   return {
     id: chosen.id, name: chosen.name, levelBonus: b,
-    window: chosen.form.window * b * (1 + 0.025 * (u.window || 0)),
-    dark: chosen.form.dark * b * (1 + 0.03 * (u.dark || 0)),
-    speed: chosen.form.speed * (1 - 0.015 * (u.release || 0)),
-    releaseLift: 0.015 * (u.height || 0),            // meters higher release point
-    blockMult: Math.max(0.5, 1 - 0.04 * (u.height || 0)),
-    range: 0.15 * (u.range || 0),                     // meters before distance starts to hurt
+    // everything together tops out around +20% light green / +20% dark green: ratings still decide who can shoot
+    window: Math.min(1.2, chosen.form.window * b * (1 + 0.01 * (u.window || 0))),
+    dark: Math.min(1.2, chosen.form.dark * (1 + 0.012 * (u.dark || 0))),   // its own boost (the light-green boost is NOT stacked on top)
+    speed: Math.max(0.9, chosen.form.speed * (1 - 0.006 * (u.release || 0))),
+    releaseLift: 0.01 * (u.height || 0),             // meters higher release point
+    blockMult: Math.max(0.8, 1 - 0.02 * (u.height || 0)),
+    range: 0.06 * (u.range || 0),                     // meters before distance starts to hurt
   };
 }
 
