@@ -251,7 +251,8 @@ export function preloadMixamoBody() {
 /** Give a game character a Mixamo body (if Mixamo bodies are on for this player). */
 export async function attachMixamoBody(char, player, { mine = false, shadows = true } = {}) {
   const mode = mixamoBodyMode();
-  if (mode === 'off' || (mode === 'me' && !mine)) return null;
+  // a character you assigned to a player always shows; "my player only" just keeps the automatic ones off
+  if (mode === 'off' || (mode === 'me' && !mine && !picked(player))) return null;
   // a character picked for this player (player editor / Characters page) beats a "try my own" upload
   const up = picked(player) ? null : await uploaded();
   const u = characterFor(player);

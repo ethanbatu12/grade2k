@@ -22,7 +22,11 @@ import { getMode, recordGame } from '../cloud/cloud.js';
 import { flushNow, getSyncUser } from '../cloud/sync.js';
 import { keyLabel, esc } from '../ui/common.js';
 
-const CAM_DIST = { close: 3.8, default: 5.4, far: 7.6 };
+// the follow camera sits farther back with a longer (narrower) lens: same framing, but much less of the
+// near-big / far-small stretch — otherwise the player you control (closest to the camera) looks taller than
+// everyone else, even players who are really taller
+const CAM_DIST = { close: 6.8, default: 9.5, far: 12.5 };
+const FOLLOW_FOV = 34, WIDE_FOV = 58;
 
 export async function startGame(app, playerId) {
   const settings = getSettings();
@@ -74,7 +78,7 @@ export async function startGame(app, playerId) {
   root.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.05, 200);
+  const camera = new THREE.PerspectiveCamera(FOLLOW_FOV, window.innerWidth / window.innerHeight, 0.05, 300);
   const { nets, keyLight } = buildArena(scene, renderer, settings);
   // soft image-based reflections so skin, fabric and the floor pick up the arena light
   const pmrem = new THREE.PMREMGenerator(renderer);
@@ -142,7 +146,7 @@ export async function startGame(app, playerId) {
       // shift lock: camera locked centered behind you, turned by the mouse; you face where it points
       const fx = Math.sin(camYaw), fz = Math.cos(camYaw), rx = -Math.cos(camYaw), rz = Math.sin(camYaw);
       const side = 0;
-      wantPos = new THREE.Vector3(p.x - fx * dist * Math.cos(camPitch * 0.6) + rx * side, 0.9 + dist * Math.sin(camPitch) + p.y * 0.5, p.z - fz * dist * Math.cos(camPitch * 0.6) + rz * side);
+      wantPos = new THREE.Vector3(p.x - fx * dist * Math.cos(camPitch * 0.6) + rx * side, 0.9 + dist * 0.6 * Math.sin(camPitch) + p.y * 0.5, p.z - fz * dist * Math.cos(camPitch * 0.6) + rz * side);
       wantLook = new THREE.Vector3(p.x + fx * 4 + rx * side, 1.5 + p.y * 0.4 - (camPitch - 0.42) * 2, p.z + fz * 4 + rz * side);
     } else if (camMode === 'follow') {
       // keep the hoop in front of you; near the rim, lean toward "facing the baseline"
@@ -156,7 +160,7 @@ export async function startGame(app, playerId) {
       while (d < -Math.PI) d += 2 * Math.PI;
       camYaw += d * Math.min(1, dt * 3);
       const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
-      wantPos = new THREE.Vector3(p.x - fx * dist, 1.0 + dist * 0.42 + p.y * 0.5, p.z - fz * dist);
+      wantPos = new THREE.Vector3(p.x - fx * dist, 1.0 + dist * 0.25 + p.y * 0.5, p.z - fz * dist);
       wantLook = new THREE.Vector3(p.x + fx * 3.5, 1.5 + p.y * 0.4, p.z + fz * 3.5);
     } else {
       // broadcast: from the sideline, slightly elevated
@@ -173,6 +177,8 @@ export async function startGame(app, playerId) {
     camLook.lerp(wantLook, shiftLock ? 1 : Math.min(1, dt * 8));
     camera.position.copy(camPos);
     camera.lookAt(camLook);
+    const fov = camMode === 'follow' ? FOLLOW_FOV : WIDE_FOV;
+    if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
   }
 
   // ---------- input / HUD / sound ----------

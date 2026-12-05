@@ -195,7 +195,7 @@ export class CharacterAnimator {
     const DH = dh > 0 ? 'R' : 'L', DO = DH === 'R' ? 'L' : 'R';
     const moving = act && act.type === 'move';
     if (hasBall && (!act || moving)) {
-      hipsY -= 0.022 * H * (1 - run * 0.5);
+      hipsY -= 0.03 * H * (1 - run * 0.5);
       T.spine[0] += 0.12;
       T['upper' + DO] = [-0.55, 0, sideSign(DO) * 0.35];
       T['fore' + DO] = [-1.1, 0, 0];
@@ -302,8 +302,9 @@ export class CharacterAnimator {
     }
     // defense: low, wide, hands active
     if (defend) {
-      hipsY -= 0.085 * H;
-      T.spine[0] += 0.3; T.chest[0] += 0.05;
+      // a real stance (knees bent, back fairly upright) — not a deep squat that makes a big man look small
+      hipsY -= 0.05 * H;
+      T.spine[0] += 0.18; T.chest[0] += 0.04;
       if (!hasBall) {
         for (const s of ['L', 'R']) {
           T['upper' + s] = [-0.45 + 0.1 * Math.sin(this.time * 3 + (s === 'L' ? 0 : 1.5)), 0, sideSign(s) * 1.0];

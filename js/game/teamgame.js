@@ -23,7 +23,11 @@ import { Announcer } from './announcer.js';
 import { HighlightRecorder } from './highlights.js';
 import { prepareMixamoBody, attachMixamoBody } from './mixamo.js';
 
-const CAM_DIST = { close: 3.8, default: 5.4, far: 7.6 };
+// the follow camera sits farther back with a longer (narrower) lens: same framing, but much less of the
+// near-big / far-small stretch — otherwise the player you control (closest to the camera) looks taller than
+// everyone else, even players who are really taller
+const CAM_DIST = { close: 6.8, default: 9.5, far: 12.5 };
+const FOLLOW_FOV = 34, WIDE_FOV = 58;
 export const TEAM_COLORS = [{ jersey: '#1d4ed8', jerseyAccent: '#ffffff' }, { jersey: '#dc2626', jerseyAccent: '#111827' }];
 const SNAP_HZ = { '1v1': 20, '2v2': 15, '3v3': 12, '5v5': 10 };
 const NET_EVENTS = new Set(['poster', 'screened', 'screenFought', 'screenSet', 'shot', 'score', 'miss', 'block', 'steal', 'stealMiss', 'pass', 'catch', 'assist', 'ankles', 'violation', 'foul', 'bite', 'pumpfake', 'swish', 'rim', 'board', 'dunk', 'euroBeat', 'fumble', 'dribbleMove', 'pickup']);
@@ -53,7 +57,7 @@ export async function startTeamGame(app, opts) {
   renderer.domElement.className = 'three';
   root.innerHTML = ''; root.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.05, 200);
+  const camera = new THREE.PerspectiveCamera(FOLLOW_FOV, window.innerWidth / window.innerHeight, 0.05, 300);
   const { nets, keyLight } = buildArena(scene, renderer, settings);
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -112,7 +116,7 @@ export async function startTeamGame(app, opts) {
     let wantPos, wantLook;
     if (camMode === 'follow' && shiftLock) {
       const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
-      wantPos = new THREE.Vector3(p.x - fx * dist * Math.cos(camPitch * 0.6), 0.9 + dist * Math.sin(camPitch) + p.y * 0.5, p.z - fz * dist * Math.cos(camPitch * 0.6));
+      wantPos = new THREE.Vector3(p.x - fx * dist * Math.cos(camPitch * 0.6), 0.9 + dist * 0.6 * Math.sin(camPitch) + p.y * 0.5, p.z - fz * dist * Math.cos(camPitch * 0.6));
       wantLook = new THREE.Vector3(p.x + fx * 4, 1.5 + p.y * 0.4 - (camPitch - 0.42) * 2, p.z + fz * 4);
     } else if (camMode === 'follow') {
       const w = Math.max(0, Math.min(1, (4.5 - toHoop) / 3)) * 2.5;
@@ -120,7 +124,7 @@ export async function startTeamGame(app, opts) {
       let d = want - camYaw; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
       camYaw += d * Math.min(1, dt * 3);
       const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
-      wantPos = new THREE.Vector3(p.x - fx * dist, 1.0 + dist * 0.42 + p.y * 0.5, p.z - fz * dist);
+      wantPos = new THREE.Vector3(p.x - fx * dist, 1.0 + dist * 0.25 + p.y * 0.5, p.z - fz * dist);
       wantLook = new THREE.Vector3(p.x + fx * 3.5, 1.5 + p.y * 0.4, p.z + fz * 3.5);
     } else {
       camYaw = 0;
@@ -133,6 +137,8 @@ export async function startTeamGame(app, opts) {
     camPos.lerp(wantPos, shiftLock ? 1 : Math.min(1, dt * 6));
     camLook.lerp(wantLook, shiftLock ? 1 : Math.min(1, dt * 8));
     camera.position.copy(camPos); camera.lookAt(camLook);
+    const fov = camMode === 'follow' ? FOLLOW_FOV : WIDE_FOV;
+    if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
   }
 
   // ---------- input / HUD / sound ----------
