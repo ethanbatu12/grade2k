@@ -157,7 +157,7 @@ export async function renderLobby(app, m) {
     if (existing && existing.code === code) room = existing;
     else {
       room = await joinRoom(code, { name: myName(), userId: getSyncUser()?.id || null, team: 0, ready: false, host: !!intent.host,
-        playerId: pid, build: myBuild(pid), cfg: intent.host ? (intent.kotc ? { mode: '1v1', to: 11, quarterLen: 150, diff: 'pro', cpuFill: false, kotc: true, line: [], king: null, kingStreak: 0 }
+        playerId: pid, build: myBuild(pid), cfg: intent.host ? (intent.kotc ? { mode: '1v1', to: 5, quarterLen: 150, diff: 'pro', cpuFill: false, kotc: true, line: [], king: null, kingStreak: 0 }
           : { mode: intent.mode || '1v1', to: 11, quarterLen: 150, diff: 'pro', cpuFill: true }) : null });
       sessionStorage.removeItem('grade2k.roomIntent');
     }
@@ -276,7 +276,7 @@ export async function renderLobby(app, m) {
       <div class="panel"><div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
         <div><div class="muted" style="font-size:12px">ROOM CODE</div><div class="room-code">${code}</div></div>
         <div style="flex:1;min-width:240px"><div class="muted" style="font-size:12px">INVITE LINK</div><div style="display:flex;gap:6px"><input class="input" id="link" readonly value="${esc(link)}"><button class="btn small" id="copy">Copy</button></div></div>
-        <div><div class="muted" style="font-size:12px">KING OF THE COURT</div><b>1v1 · to 11 · win by 2 · 1s and 2s</b></div></div></div>
+        <div><div class="muted" style="font-size:12px">KING OF THE COURT</div><b>1v1 · to 5 · win by 2 · 1s and 2s</b></div></div></div>
       ${cfg.live ? `<div class="panel" style="margin-top:14px"><b>🏀 Game on: ${esc(cfg.live.a)} vs ${esc(cfg.live.b)}</b> <span class="muted">— the winner stays on; you'll be called up when it's your turn.</span></div>` : ''}
       <div class="two-col" style="margin-top:14px">
         <div class="panel"><h2>${kingIsA ? '👑 The King' : 'On the court'}</h2>${card(a, kingIsA ? '👑' : '')}${kingIsA && cfg.kingStreak ? `<p class="muted" style="font-size:13px;margin:6px 0 0">${cfg.kingStreak} straight win${cfg.kingStreak === 1 ? '' : 's'} on this court</p>` : ''}</div>
@@ -367,7 +367,7 @@ async function hostStartCourt(room, cfg, pair) {
   };
   const roster = pair.map((h, i) => ({ slot: i, team: i, kind: 'human', cid: h.cid, name: h.name, userId: h.userId || null, playerId: h.playerId, build: fix(h) }));
   const hostPlays = roster.some(r => r.cid === room.cid);
-  const game = { mode: '1v1', roster, config: { to: 11, diff: cfg.diff, kotc: true }, matchKey: `kotc-${room.code}-${Date.now().toString(36)}`,
+  const game = { mode: '1v1', roster, config: { to: 5, diff: cfg.diff, kotc: true }, matchKey: `kotc-${room.code}-${Date.now().toString(36)}`,
     simHost: hostPlays ? room.cid : roster[0].cid };   // one of the two players runs the game
   room.game = game;
   await room.setMe({ playing: hostPlays, cfg: { ...cfg, live: { a: pair[0].name, b: pair[1].name, at: Date.now() } } });

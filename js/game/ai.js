@@ -103,7 +103,12 @@ export class CpuBrain {
     // whichever runs out first: the shot clock or the game clock (end of a quarter)
     const clock = this.match ? Math.min(this.match.shotClock, this.match.gameClock ?? 99) : 99;
     // never jack it up from way out: only inside this player's range, unless time is about to run out
-    const maxD = shotRange(me.data) + 0.4, desperate = clock < 1.0;
+    // bigs (strong, tall, low-range players) play like bigs: post up and attack the rim instead of jacking jumpers
+    const big = this.isBig();
+    let maxD = shotRange(me.data) + 0.4;
+    if (a.threePoint < (big ? 66 : 58)) maxD = Math.min(maxD, COURT.threeR - 0.35);   // no threes for non-shooters
+    if (a.midRange < 45) maxD = Math.min(maxD, 3.4);                                    // can't shoot it: only from close
+    const desperate = clock < 1.0;
     const inRange = dist <= maxD || desperate;
     const oppD0 = opp ? len(opp.pos.x - me.pos.x, opp.pos.z - me.pos.z) : 9;
 
@@ -116,7 +121,9 @@ export class CpuBrain {
       else {
         this.move(cmd, hoop.x, hoop.z, false, 0.05);                        // back him down
         if (this.postT > 0.8 && (dist < 3.0 || this.postT > 2.4 || clock < 4) && rng() < dt * 4) {
-          const r = rng();
+          let r = rng();
+          if (dist > 3.4 && clock >= 4) r = 0.45 + r * 0.49;                // too far for a hook: work closer instead
+          if (r >= 0.94 && a.midRange < 60) r = rng() * 0.45;               // no fadeaways without a jumper
           if (r < 0.45) cmd.shoot = true;                                   // hook
           else if (r < 0.7) cmd.move = 'cross';                             // drop step
           else if (r < 0.84) cmd.move = 'spin';                             // post spin
@@ -128,8 +135,8 @@ export class CpuBrain {
         return cmd;
       }
     }
-    if (opp && postSkill > 0.45 && dist < 5.6 && dist > 2.2 && oppD0 < 2.2 && this.plan !== 'drive' && this.planT <= 0 &&
-        rng() < 0.3 + postSkill * 0.45) { this.plan = 'post'; this.postT = 0; cmd.post = true; return cmd; }
+    if (opp && postSkill > 0.45 && dist < (big ? 6.4 : 5.6) && dist > 2.2 && oppD0 < 2.2 && this.plan !== 'drive' && this.planT <= 0 &&
+        rng() < 0.3 + postSkill * 0.45 + (big ? 0.3 : 0)) { this.plan = 'post'; this.postT = 0; cmd.post = true; return cmd; }
     const zone = dist > COURT.threeR || Math.abs(me.pos.z) > COURT.threeCornerZ ? 'three' : dist < 3 ? 'close' : 'mid';
     const rating = zone === 'three' ? a.threePoint : zone === 'mid' ? a.midRange : a.closeShot;
     const oppD = opp ? len(opp.pos.x - me.pos.x, opp.pos.z - me.pos.z) : 9;
@@ -140,7 +147,7 @@ export class CpuBrain {
 
     // shake a close defender with a dribble move (better handlers do it more and chain them)
     if (opp && oppD < 1.7 && oppBetween > 0.2 && !opp.stumble && me.moveCd <= 0 && dist > 2.5 &&
-        rng() < dt * (a.ballHandle / 100) * 2.2 * (0.5 + d.iq)) {
+        rng() < dt * (a.ballHandle / 100) * 2.2 * (0.5 + d.iq) * (big ? 0.5 : 1)) {
       const shooter = a.threePoint > 70 || a.midRange > 70;
       const pool = ['cross', 'cross', 'btl', 'btb', 'hesi', 'spin', ...(shooter ? ['stepback', 'stepback'] : [])];
       cmd.move = pool[Math.floor(rng() * pool.length)];
@@ -157,18 +164,19 @@ export class CpuBrain {
       const open = cover < 0.3 + (rating - 60) * 0.004;
       // right after the check, give the defense a second to get set (no instant snipes off the check)
       const settled = !this.match || this.match.liveAt == null || sim.time - this.match.liveAt > 1.1;
-      const wantShoot = (open && settled && rating + rng() * 25 > 70 && dist < Math.min(9, maxD)) || (clock < 3.5 && inRange);
+      const bar = big && zone !== 'close' ? (zone === 'three' ? 88 : 80) : 70;   // bigs mostly go inside
+      const wantShoot = (open && settled && rating + rng() * 25 > bar && dist < Math.min(9, maxD)) || (clock < 3.5 && inRange);
       const beatDefender = !opp || oppBetween < 0.2 || oppD > 2.4 ||
         (rng() < 0.35 + (a.ballHandle + a.speedWithBall - (opp.data.attributes.perimeterDefense * 2)) * 0.004);
       const canFinish = a.drivingLayup > 55 || a.drivingDunk > 60;
       if (stalled) {
         // been holding it a while: take an open look in range, otherwise attack the rim for a closer shot
-        this.plan = inRange && (open || dist < 5.5) && dist > 2.2 ? 'shoot' : 'drive';
+        this.plan = inRange && (open || dist < 5.5) && dist > 2.2 && !(big && zone !== 'close') ? 'shoot' : 'drive';
         this.driveSide = rng() < 0.5 ? 1 : -1; this.holdT = 0; this.stallAt = 2 + rng() * 2;
       }
       else if (wantShoot && dist > 2.2) this.plan = 'shoot';
       else if (dist < 3.2 && (oppD > 1.4 || oppBetween < 0.3)) this.plan = 'drive';
-      else if (canFinish && beatDefender && rng() < 0.55 + d.iq * 0.2) { this.plan = 'drive'; this.driveSide = rng() < 0.5 ? 1 : -1; }
+      else if ((canFinish || big) && (beatDefender || big) && rng() < 0.55 + d.iq * 0.2 + (big ? 0.2 : 0)) { this.plan = 'drive'; this.driveSide = rng() < 0.5 ? 1 : -1; }
       else { this.plan = 'jab'; this.spot = this.pickSpot(hoop, rating); }
     }
 
@@ -197,9 +205,16 @@ export class CpuBrain {
     return cmd;
   }
 
+  /** A big: built to play inside (post skill from size + strength) and not a real outside shooter. */
+  isBig() {
+    const a = this.me.data.attributes, pos = this.me.data.position || '';
+    return (this.me.prof.post ?? 0) > 0.5 && (/C|PF/.test(pos) || (this.me.data.heightIn ?? 76) >= 82) && a.threePoint < 78;
+  }
+
   pickSpot(hoop, rating) {
     const a = this.me.data.attributes;
-    const r = a.threePoint > a.midRange + 5 ? COURT.threeR + 0.5 : a.midRange > 55 ? 5.2 : 3.6;
+    const r = this.isBig() ? 3.2 + this.rng() * 0.8                                  // bigs: the block / short corner
+      : a.threePoint > a.midRange + 5 && a.threePoint >= 58 ? COURT.threeR + 0.5 : a.midRange > 55 ? 5.2 : 3.6;
     const ang = (this.rng() - 0.5) * Math.PI * 0.6;   // wings / elbows / top of the key — not hiding in a deep corner
     return { x: hoop.x - Math.cos(ang) * r, z: Math.sin(ang) * r * 0.95 };
   }

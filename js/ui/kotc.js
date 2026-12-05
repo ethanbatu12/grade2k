@@ -1,4 +1,4 @@
-// KING OF THE COURT — 1v1 half court, first to 11 (win by 2), 1s inside the arc and 2s outside, make it take it,
+// KING OF THE COURT — 1v1 half court, first to 5 (win by 2), 1s inside the arc and 2s outside, make it take it,
 // clear it after a stop, checks at the top of the key, traveling / double dribble / out of bounds.
 // Runs on the same game engine, rules and online rooms as the rest of the game (teamgame.js + HalfCourtTeamMatch);
 // records are saved to the signed-in account (supabase/kotc.sql). Guests keep a record in this browser only.
@@ -77,7 +77,7 @@ const playerMini = (p, extra = '') => `<div class="kotc-mini"><b>${esc(displayNa
 
 // ---------------- title screen ----------------
 export async function renderKotc(app) {
-  app.innerHTML = `<div class="screen kotc">${topbar('King of the Court')}<div class="kotc-hero">${crownSvg(96)}<h1>KING OF THE COURT</h1><p>1 on 1 · half court · first to 11 · win by 2 · 1s and 2s · make it, take it</p></div>
+  app.innerHTML = `<div class="screen kotc">${topbar('King of the Court')}<div class="kotc-hero">${crownSvg(96)}<h1>KING OF THE COURT</h1><p>1 on 1 · half court · first to 5 · win by 2 · 1s and 2s · make it, take it</p></div>
     <div class="kotc-menu">
       <button class="kotc-btn" data-nav="#/kotc/cpu"><b>Play Against CPU</b><small>Challenge the official players and climb the ladder</small></button>
       <button class="kotc-btn" data-nav="#/kotc/online"><b>Play Online</b><small>Find an opponent, or run a court with friends</small></button>
@@ -200,7 +200,7 @@ async function simCpuGame(aP, bP, tier) {
   const [{ GameSim, EMPTY_COMMAND }, { TeamBrain }, { HalfCourtTeamMatch }] = await Promise.all([import('../game/sim.js'), import('../game/teamai.js'), import('../game/teammatch.js')]);
   const players = [aP, bP].map((p, k) => ({ ...structuredClone(p), id: 's' + k, team: k }));
   const sim = new GameSim({ players, halfCourt: true }); sim.kotc = true;
-  const match = new HalfCourtTeamMatch(sim, { to: 11 });
+  const match = new HalfCourtTeamMatch(sim, { to: 5 });
   const brains = sim.actors.map(a => new TeamBrain(sim, a, { difficulty: tier, match }));
   const STEP = 1 / 60; let n = 0;
   while (!match.over && sim.time < 1200) {
@@ -288,7 +288,7 @@ export async function renderKotcPlay(app) {
   const { startTeamGame } = await import('../game/teamgame.js');
   return startTeamGame(app, {
     mode: '1v1', roster, mySlot: 0, role: 'local', net: null,
-    config: { to: 11, diff: p.tier, kotc: true }, matchKey: `kotc-cpu-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    config: { to: 5, diff: p.tier, kotc: true }, matchKey: `kotc-cpu-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     teamNames: [displayName(me), displayName(opp)],
     introHtml: matchupHtml(me, opp, { left: court ? `Run ${court.myRun || 0}/${court.order.length - 1}` : `Streak ${p.streak}`, right: `${TIER_NAME[p.tier]} CPU` }),
     onExit: (to) => { location.hash = to || '#/kotc'; },
@@ -331,7 +331,7 @@ async function watchCourtGame(app, p) {
   const { startTeamGame } = await import('../game/teamgame.js');
   return startTeamGame(app, {
     mode: '1v1', roster, mySlot: 0, role: 'local', net: null, spectate: true, skipLocalStats: true,
-    config: { to: 11, diff: p.tier, kotc: true }, matchKey: `kotc-watch-${Date.now().toString(36)}`,
+    config: { to: 5, diff: p.tier, kotc: true }, matchKey: `kotc-watch-${Date.now().toString(36)}`,
     teamNames: [displayName(A), displayName(B)], watchTitle: `${displayName(A)} vs ${displayName(B)}`,
     hint: 'Watching the court · C changes the camera · Esc to pause',
     introHtml: matchupHtml(A, B, { left: 'On the court', right: 'Challenger' }),
@@ -370,7 +370,7 @@ function matchupHtml(a, b, sub = {}) {
   const side = (p, s, cls) => `<div class="kotc-vs-side ${cls}"><div class="ovr" style="color:${ovrColor(ovr(p))}">${ovr(p)}</div><h2>${esc(displayName(p))}</h2><div class="muted">${esc(p.position)} · ${fmtHeight(p.heightIn)} · ${p.weightLb} lb · wingspan ${fmtHeight(p.wingspanIn || p.heightIn)}</div>${s ? `<div class="pill">${esc(s)}</div>` : ''}</div>`;
   return `<div class="kotc-intro-inner"><div class="kotc-intro-title">${crownSvg(54)}<span>KING OF THE COURT</span></div>
     <div class="kotc-vs">${side(a, sub.left, 'l')}<div class="kotc-vs-mid">VS</div>${side(b, sub.right, 'r')}</div>
-    <div class="kotc-intro-rules">First to 11 · win by 2 · 1s and 2s · make it, take it</div></div>`;
+    <div class="kotc-intro-rules">First to 5 · win by 2 · 1s and 2s · make it, take it</div></div>`;
 }
 
 /** Post-game: winner, score, both lines, streak, wins — and the crown when you earn it. Saves the game first. */
@@ -514,7 +514,7 @@ export function kotcOnlineOpts(room, g, mySlot) {
   };
   return {
     controller,
-    config: { ...g.config, to: 11, kotc: true },
+    config: { ...g.config, to: 5, kotc: true },
     teamNames: g.roster.map(r => r.name),
     introHtml: matchupHtml(me.build, them.build, { left: me.name, right: them.name }),
     onHostLeft: () => { if (g.simHost && g.simHost !== them.cid) return; forfeitWin(); },
