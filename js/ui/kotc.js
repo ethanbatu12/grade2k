@@ -3,7 +3,8 @@
 // Runs on the same game engine, rules and online rooms as the rest of the game (teamgame.js + HalfCourtTeamMatch);
 // records are saved to the signed-in account (supabase/kotc.sql). Guests keep a record in this browser only.
 //   #/kotc               title screen
-//   #/kotc/cpu           challenge an official player (CPU ladder)
+//   #/kotc/cpu           build your court: pick the official players to play (winner stays on)
+//   #/kotc/court         the court: King, challenger, the line, results
 //   #/kotc/play/<n>      the CPU game
 //   #/kotc/online        find an opponent (queue), private room, join with a code
 //   #/kotc/records       my records
@@ -95,50 +96,78 @@ export async function renderKotc(app) {
     ${r.source === 'local' ? '<p class="muted" style="font-size:12px;margin:10px 0 0">Playing as a guest — this record is only in this browser. Sign in to save it to your account.</p>' : r.source === 'none' && signedIn() ? '<p class="muted" style="font-size:12px;margin:10px 0 0">No King of the Court games yet.</p>' : ''}`;
 }
 
-// ---------------- CPU: pick your challenger ----------------
+// ---------------- CPU: build your court ----------------
+// You pick any number of the official players (up to 7) to fill the court. Winner stays on: the King plays the next
+// challenger in line, the loser goes to the back. Games without you are played out by the game engine (two CPU brains,
+// real ratings) and you see the results. Beat everyone on the court in a row to run the court.
+const MAX_COURT = 7;
+const COURT_KEY = 'grade2k.kotc.court';
+const YOU = 'you';
+const sget = (k) => { try { return JSON.parse(sessionStorage.getItem(k)); } catch { return null; } };
+const sset = (k, v) => { try { if (v == null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, JSON.stringify(v)); } catch {} };
+const getCourt = () => sget(COURT_KEY);
+const saveCourt = (c) => sset(COURT_KEY, c);
+
 export async function renderKotcCpu(app) {
-  app.innerHTML = `<div class="screen kotc">${topbar('Challenge the Court', '<button class="btn small" data-nav="#/kotc">King of the Court</button>')}<div class="panel"><p class="muted" style="margin:0">Loading the official players…</p></div></div>`;
+  app.innerHTML = `<div class="screen kotc">${topbar('Build Your Court', '<button class="btn small" data-nav="#/kotc">King of the Court</button>')}<div class="panel"><p class="muted" style="margin:0">Loading the official players…</p></div></div>`;
   bindNav(app);
   const [official, rec] = await Promise.all([loadOfficialPlayers(), loadRecord()]);
   if (!official.length) { app.querySelector('.panel').innerHTML = '<p class="muted" style="margin:0">Couldn\'t load the official players — check your internet.</p>'; return; }
   const kp = kprefs();
   let myId = defaultPlayerId(official);
   let base = TIERS.includes(kp.base) ? kp.base : 'pro';
-  let pick = official.find(p => p.id === kp.opp && p.id !== myId)?.id || official.find(p => p.id !== myId)?.id;
+  let picks = (Array.isArray(kp.picks) ? kp.picks : [kp.opp]).filter(id => id && id !== myId && official.some(p => p.id === id)).slice(0, MAX_COURT);
+  if (!picks.length) picks = [official.find(p => p.id !== myId)?.id].filter(Boolean);
+  let focus = picks[picks.length - 1];
   let preview = null, alive = true;
   const myOptions = [...getPlayers(), ...official.filter(o => !getPlayers().some(p => p.id === o.id))];
+  const existing = getCourt();
   const draw = () => {
-    const tier = ladderTier(base, rec.cpu_streak), opp = official.find(p => p.id === pick), me = playable(myId);
-    app.innerHTML = `<div class="screen kotc">${topbar('Challenge the Court', '<button class="btn small" data-nav="#/kotc">King of the Court</button>')}
+    const tier = ladderTier(base, rec.cpu_streak), opp = official.find(p => p.id === focus), me = playable(myId);
+    const n = picks.length;
+    app.innerHTML = `<div class="screen kotc">${topbar('Build Your Court', '<button class="btn small" data-nav="#/kotc">King of the Court</button>')}
+      ${existing ? `<div class="panel" style="margin-bottom:14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap"><b style="flex:1">You have a court going (${existing.order.length} players).</b><button class="btn primary" data-nav="#/kotc/court">Back to my court</button></div>` : ''}
       <div class="kotc-ladder panel">
-        <div><b>${rec.is_king ? '👑 You are the King of the Court' : `Win ${Math.max(0, CROWN_STREAK - rec.cpu_streak)} more in a row to be crowned`}</b>
+        <div><b>${rec.is_king ? '👑 You are the King of the Court' : `Run a full court, or win ${Math.max(0, CROWN_STREAK - rec.cpu_streak)} more CPU games in a row, to be crowned`}</b>
           <div class="muted" style="font-size:13px">Streak ${rec.cpu_streak} · Record ${recLine(rec, 'cpu')} · Beaten ${rec.defeated.length}/${official.length} official players</div></div>
         <div class="kotc-tier"><span class="muted">Challenge level</span><b>${TIER_NAME[tier]}</b><small class="muted">${tier !== base ? `up from ${TIER_NAME[base]} — your streak makes them tougher` : 'rises every 2 straight wins'}</small></div>
       </div>
       <div class="creator" style="margin-top:14px">
         <aside class="creator-side">
-          <div class="panel"><h2>${opp ? esc(displayName(opp)) : 'Pick a challenger'}</h2>
-            <div id="kpv" style="position:relative;height:360px;border-radius:12px;overflow:hidden;background:#0b1220"></div>
+          <div class="panel"><h2>${opp ? esc(displayName(opp)) : 'Pick your challengers'}</h2>
+            <div id="kpv" style="position:relative;height:320px;border-radius:12px;overflow:hidden;background:#0b1220"></div>
             ${opp ? `<div class="kotc-attrs">${[['Inside', 'closeShot'], ['Mid', 'midRange'], ['3PT', 'threePoint'], ['Handles', 'ballHandle'], ['Speed', 'speed'], ['Dunk', 'drivingDunk'], ['Perim D', 'perimeterDefense'], ['Block', 'block'], ['Rebound', 'defRebound']].map(([l, k]) => `<div><small>${l}</small><b style="color:${ovrColor(opp.attributes[k])}">${opp.attributes[k] ?? '—'}</b></div>`).join('')}</div>` : ''}
           </div>
           <div class="panel">
-            <div class="field"><label for="kme">You play as</label><select class="input" id="kme">${myOptions.map(p => `<option value="${esc(p.id)}" ${p.id === myId ? 'selected' : ''}>${esc(displayName(p))} · ${ovr(p)} OVR</option>`).join('')}</select></div>
+            <h2 style="margin-top:0">Your court <span class="muted" style="font-size:14px">${n}/${MAX_COURT} challengers</span></h2>
+            <div class="kotc-line">${me ? `<div class="kotc-line-row you"><span>1</span><b>${esc(displayName(me))}</b><small class="muted">you</small></div>` : ''}
+              ${picks.map((id, i) => { const p = official.find(o => o.id === id); return `<div class="kotc-line-row"><span>${i + 2}</span><b>${esc(displayName(p))}</b><small class="muted">${ovr(p)} OVR</small><button class="linkbtn" data-rm="${esc(id)}" title="Take off the court">✕</button></div>`; }).join('')}</div>
+            <div class="field" style="margin-top:10px"><label for="kme">You play as</label><select class="input" id="kme">${myOptions.map(p => `<option value="${esc(p.id)}" ${p.id === myId ? 'selected' : ''}>${esc(displayName(p))} · ${ovr(p)} OVR</option>`).join('')}</select></div>
             <div class="field" style="margin-top:10px"><label>Starting difficulty</label><div class="seg" id="kbase">${TIERS.map(t => `<button type="button" data-t="${t}" class="${t === base ? 'on' : ''}">${TIER_NAME[t]}</button>`).join('')}</div></div>
-            <button class="btn primary" id="kgo" style="width:100%;margin-top:14px" ${opp && me ? '' : 'disabled'}>Challenge ${opp ? esc(displayName(opp)) : ''}</button>
+            <button class="btn primary" id="kgo" style="width:100%;margin-top:14px" ${n && me ? '' : 'disabled'}>${n > 1 ? `Start the court · you + ${n} challengers` : n === 1 ? `Challenge ${esc(displayName(official.find(o => o.id === picks[0])))}` : 'Pick at least one challenger'}</button>
+            <p class="muted" style="font-size:12px;margin:8px 0 0">Winner stays on, the loser goes to the back of the line. Beat everyone on the court in a row to run the court.</p>
           </div>
         </aside>
-        <div class="sections"><div class="panel"><h2>The official players <span class="muted" style="font-size:14px">(${official.length})</span></h2>
-          <div class="kotc-grid">${official.map(p => `<button class="kotc-card ${p.id === pick ? 'on' : ''} ${p.id === myId ? 'self' : ''}" data-p="${esc(p.id)}" ${p.id === myId ? 'disabled title="That\'s you"' : ''}>
-            <div class="ovr" style="color:${ovrColor(ovr(p))}">${ovr(p)}</div><b>${esc(displayName(p))}</b><small>${esc(p.position)} · ${fmtHeight(p.heightIn)} · ${p.weightLb} lb</small>
-            ${rec.defeated.includes(p.id) ? '<span class="pill beaten">✓ Beaten</span>' : ''}</button>`).join('')}</div></div></div>
+        <div class="sections"><div class="panel"><h2>The official players <span class="muted" style="font-size:14px">tap to add to (or take off) your court · ${official.length}</span></h2>
+          <div class="kotc-grid">${official.map(p => { const at = picks.indexOf(p.id); return `<button class="kotc-card ${at >= 0 ? 'on' : ''} ${p.id === myId ? 'self' : ''}" data-p="${esc(p.id)}" ${p.id === myId ? 'disabled title="That\'s you"' : ''}>
+            ${at >= 0 ? `<span class="kotc-order">${at + 2}</span>` : ''}<div class="ovr" style="color:${ovrColor(ovr(p))}">${ovr(p)}</div><b>${esc(displayName(p))}</b><small>${esc(p.position)} · ${fmtHeight(p.heightIn)} · ${p.weightLb} lb</small>
+            ${rec.defeated.includes(p.id) ? '<span class="pill beaten">✓ Beaten</span>' : ''}</button>`; }).join('')}</div></div></div>
       </div></div>`;
     bindNav(app);
-    $$('[data-p]', app).forEach(b => b.onclick = () => { pick = b.dataset.p; jset(KPREF, { ...kprefs(), opp: pick }); draw(); });
-    $('#kme', app).onchange = (e) => { myId = e.target.value; jset(PREF, { ...prefs(), playerId: myId }); if (pick === myId) pick = official.find(p => p.id !== myId)?.id; draw(); };
+    const savePicks = () => jset(KPREF, { ...kprefs(), picks, opp: picks[0] });
+    $$('[data-p]', app).forEach(b => b.onclick = () => {
+      const id = b.dataset.p, at = picks.indexOf(id);
+      if (at >= 0) { picks.splice(at, 1); if (focus === id) focus = picks[picks.length - 1]; }
+      else if (picks.length >= MAX_COURT) { toast(`A court holds you + ${MAX_COURT} challengers`); focus = id; }
+      else { picks.push(id); focus = id; }
+      savePicks(); draw();
+    });
+    $$('[data-rm]', app).forEach(b => b.onclick = () => { picks = picks.filter(x => x !== b.dataset.rm); savePicks(); draw(); });
+    $('#kme', app).onchange = (e) => { myId = e.target.value; jset(PREF, { ...prefs(), playerId: myId }); picks = picks.filter(x => x !== myId); savePicks(); draw(); };
     $$('#kbase [data-t]', app).forEach(b => b.onclick = () => { base = b.dataset.t; jset(KPREF, { ...kprefs(), base }); draw(); });
     $('#kgo', app).onclick = () => {
-      pendingCpu = { myId, oppId: pick, base, tier: ladderTier(base, rec.cpu_streak), streak: rec.cpu_streak };
-      location.hash = `#/kotc/play/${Date.now().toString(36)}`;
+      saveCourt({ myId, base, order: [YOU, ...picks], king: null, kingStreak: 0, myRun: 0, log: [], ranIt: false, startedAt: Date.now() });
+      location.hash = '#/kotc/court';
     };
     mountPv(opp);
   };
@@ -152,11 +181,94 @@ export async function renderKotcCpu(app) {
   return () => { alive = false; preview?.dispose(); };
 }
 
+/** Winner stays on (first in line), the loser goes to the back; a win for you extends your run. */
+function applyCourtGame(c, winner, loser, score) {
+  const rest = c.order.filter(x => x !== winner && x !== loser);
+  c.kingStreak = c.king === winner ? c.kingStreak + 1 : 1;
+  c.king = winner;
+  c.order = [winner, ...rest, loser];
+  if (winner === YOU) c.myRun = (c.myRun || 0) + 1; else if (loser === YOU) c.myRun = 0;
+  c.log.unshift({ winner, loser, score, at: Date.now() });
+  c.log = c.log.slice(0, 30);
+  // ran the court: you beat every challenger on it in a row
+  if (winner === YOU && c.myRun >= c.order.length - 1 && !c.ranIt) { c.ranIt = true; c.justRan = true; }
+  return c;
+}
+
+/** Play out a CPU vs CPU game with the real engine (both sides CPU brains, King of the Court rules). */
+async function simCpuGame(aP, bP, tier) {
+  const [{ GameSim, EMPTY_COMMAND }, { TeamBrain }, { HalfCourtTeamMatch }] = await Promise.all([import('../game/sim.js'), import('../game/teamai.js'), import('../game/teammatch.js')]);
+  const players = [aP, bP].map((p, k) => ({ ...structuredClone(p), id: 's' + k, team: k }));
+  const sim = new GameSim({ players, halfCourt: true }); sim.kotc = true;
+  const match = new HalfCourtTeamMatch(sim, { to: 11 });
+  const brains = sim.actors.map(a => new TeamBrain(sim, a, { difficulty: tier, match }));
+  const STEP = 1 / 60; let n = 0;
+  while (!match.over && sim.time < 1200) {
+    const cmds = sim.actors.map((a, k) => match.canAct(a) ? brains[k].poll(STEP) : EMPTY_COMMAND());
+    sim.step(STEP, cmds); match.update(STEP, sim.drainEvents());
+    if (++n % 3000 === 0) await new Promise(r => setTimeout(r, 0));   // keep the page responsive
+  }
+  if (!match.over) { match.winner = match.score[0] >= match.score[1] ? 0 : 1; }
+  return { winner: match.winner, score: [...match.score] };
+}
+
+// ---------------- the court ----------------
+export async function renderKotcCourt(app) {
+  const c = getCourt();
+  if (!c) { location.hash = '#/kotc/cpu'; return; }
+  const official = await loadOfficialPlayers();
+  const byId = (id) => id === YOU ? playable(c.myId) : official.find(o => o.id === id);
+  const nameOf = (id) => id === YOU ? `${displayName(playable(c.myId) || {})} (you)` : displayName(byId(id) || { name: '?' });
+  const rec = await loadRecord();
+  let busy = false, alive = true;
+  const draw = () => {
+    if (!alive) return;
+    const [a, b] = c.order, rest = c.order.slice(2);
+    const youUp = a === YOU || b === YOU;
+    const youWait = c.order.indexOf(YOU);
+    const card = (id, tag) => { const p = byId(id); if (!p) return ''; return `<div class="lobby-player ${id === YOU ? 'me' : ''}"><div style="flex:1;min-width:0"><b>${tag ? tag + ' ' : ''}${esc(nameOf(id))}</b><div class="muted" style="font-size:12px">${esc(p.position)} · ${fmtHeight(p.heightIn)} · <span style="color:${ovrColor(ovr(p))}">${ovr(p)} OVR</span></div></div></div>`; };
+    app.innerHTML = `<div class="screen kotc">${topbar('👑 The Court', '<button class="btn small" id="kquit">End court</button> <button class="btn small" data-nav="#/kotc">Menu</button>')}
+      ${c.justRan ? `<div class="kotc-end-card crowned" style="margin:0 auto 14px"><div class="kotc-crowning">${crownSvg(110)}<h1>YOU RAN THE COURT</h1><p>You beat all ${c.order.length - 1} challengers in a row — King of the Court.</p></div><div class="kotc-end-btns"><button class="btn primary" id="kagain">Run it back (same court)</button><button class="btn" data-nav="#/kotc/cpu">Build a new court</button></div></div>` : ''}
+      <div class="two-col">
+        <div class="panel"><h2>${c.king === a && a ? '👑 The King' : 'On the court'}</h2>${card(a, c.king === a ? '👑' : '')}${c.king === a && c.kingStreak ? `<p class="muted" style="font-size:13px;margin:6px 0 0">${c.kingStreak} straight win${c.kingStreak === 1 ? '' : 's'} on this court</p>` : ''}</div>
+        <div class="panel"><h2>Challenger — up next</h2>${card(b, '⚔️')}</div>
+      </div>
+      <div class="panel" style="margin-top:14px"><h2>The line <span class="muted" style="font-size:14px">${rest.length} waiting</span></h2>${rest.length ? rest.map((id, i) => card(id, `${i + 1}.`)).join('') : '<p class="muted" style="margin:0">Nobody else — it\'s just you two.</p>'}</div>
+      <div class="panel" style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+        <div style="flex:1;min-width:220px"><b>${youUp ? `You're up: ${esc(nameOf(a === YOU ? b : a))}` : `Next: ${esc(nameOf(a))} vs ${esc(nameOf(b))}`}</b>
+          <div class="muted" style="font-size:13px">Your run on this court: ${c.myRun || 0}/${c.order.length - 1} · CPU level ${TIER_NAME[ladderTier(c.base, rec.cpu_streak)]}${youUp ? '' : ` · you're ${youWait - 1}${['', 'st', 'nd', 'rd'][youWait - 1] || 'th'} in line`}</div></div>
+        ${youUp ? `<button class="btn primary" id="kplay">Play ${esc(nameOf(a === YOU ? b : a))}</button>` : `<button class="btn primary" id="ksim1" ${busy ? 'disabled' : ''}>Play out ${esc(displayName(byId(a)))} vs ${esc(displayName(byId(b)))}</button><button class="btn" id="ksimall" ${busy ? 'disabled' : ''}>Skip to my turn</button>`}
+      </div>
+      ${c.log.length ? `<div class="panel" style="margin-top:14px"><h2>Results</h2><table class="tbl"><tbody>${c.log.map(g => `<tr class="${g.winner === YOU || g.loser === YOU ? 'mine' : ''}"><td><b>${esc(nameOf(g.winner))}</b> beat ${esc(nameOf(g.loser))}</td><td class="num">${g.score[0]}–${g.score[1]}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    </div>`;
+    bindNav(app);
+    $('#kquit', app).onclick = () => { saveCourt(null); location.hash = '#/kotc/cpu'; };
+    $('#kagain', app)?.addEventListener('click', () => { const opps = c.order.filter(x => x !== YOU); saveCourt({ ...c, order: [YOU, ...opps], king: null, kingStreak: 0, myRun: 0, log: [], ranIt: false, justRan: false }); location.reload(); });
+    if (c.justRan) { c.justRan = false; saveCourt(c); }
+    $('#kplay', app)?.addEventListener('click', () => {
+      const opp = a === YOU ? b : a;
+      pendingCpu = { myId: c.myId, oppId: opp, base: c.base, tier: ladderTier(c.base, rec.cpu_streak), streak: rec.cpu_streak, court: true };
+      location.hash = `#/kotc/play/${Date.now().toString(36)}`;
+    });
+    const simOne = async () => {
+      const [x, y] = c.order;
+      const r = await simCpuGame(byId(x), byId(y), ladderTier(c.base, rec.cpu_streak));
+      const w = r.winner === 0 ? x : y, l = w === x ? y : x;
+      applyCourtGame(c, w, l, [Math.max(...r.score), Math.min(...r.score)]);
+      saveCourt(c);
+    };
+    $('#ksim1', app)?.addEventListener('click', async () => { busy = true; draw(); await simOne(); busy = false; draw(); });
+    $('#ksimall', app)?.addEventListener('click', async () => { busy = true; draw(); let guard = 0; while (!c.order.slice(0, 2).includes(YOU) && guard++ < 20) await simOne(); busy = false; draw(); });
+  };
+  draw();
+  return () => { alive = false; };
+}
+
 // ---------------- the CPU game ----------------
 let pendingCpu = null;
 export async function renderKotcPlay(app) {
   const p = pendingCpu;
-  if (!p) { location.hash = '#/kotc/cpu'; return; }
+  if (!p) { location.hash = getCourt() ? '#/kotc/court' : '#/kotc/cpu'; return; }
   const official = await loadOfficialPlayers();
   const opp = official.find(o => o.id === p.oppId), me = myBuild(p.myId);
   if (!opp || !me) { location.hash = '#/kotc/cpu'; return; }
@@ -167,18 +279,27 @@ export async function renderKotcPlay(app) {
     { slot: 0, team: 0, kind: 'human', cid: clientId(), name, userId: getSyncUser()?.id || null, playerId: p.myId, build: me },
     { slot: 1, team: 1, kind: 'cpu', name: displayName(opp), build: oppBuild },
   ];
+  const court = p.court ? getCourt() : null;
   const { startTeamGame } = await import('../game/teamgame.js');
   return startTeamGame(app, {
     mode: '1v1', roster, mySlot: 0, role: 'local', net: null,
     config: { to: 11, diff: p.tier, kotc: true }, matchKey: `kotc-cpu-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     teamNames: [displayName(me), displayName(opp)],
-    introHtml: matchupHtml(me, opp, { left: `Streak ${p.streak}`, right: `${TIER_NAME[p.tier]} CPU` }),
+    introHtml: matchupHtml(me, opp, { left: court ? `Run ${court.myRun || 0}/${court.order.length - 1}` : `Streak ${p.streak}`, right: `${TIER_NAME[p.tier]} CPU` }),
     onExit: (to) => { location.hash = to || '#/kotc'; },
     onEnd: (m, ctx) => {
+      if (court) {
+        // the court moves on: winner stays, the loser goes to the back of the line
+        const c = getCourt();
+        if (c) { const iWon = ctx.won; applyCourtGame(c, iWon ? YOU : opp.id, iWon ? opp.id : YOU, [Math.max(...m.score), Math.min(...m.score)]); saveCourt(c); }
+      }
       endScreen(ctx, m, {
         mode: 'cpu', me, opp, streakBefore: p.streak, tier: p.tier,
         save: { mode: 'cpu', opponent_id: opp.id, opponent_name: displayName(opp), difficulty: p.tier, player_id: p.myId },
-        buttons: [
+        buttons: court ? [
+          ['court', 'Back to the court', () => ctx.exit('#/kotc/court')],
+          ['menu', 'King of the Court menu', () => ctx.exit('#/kotc')],
+        ] : [
           ['again', 'Play again', () => { pendingCpu = { ...p, streak: null }; refreshAndReplay(); }],
           ['next', 'Challenge another player', () => ctx.exit('#/kotc/cpu')],
           ['menu', 'King of the Court menu', () => ctx.exit('#/kotc')],

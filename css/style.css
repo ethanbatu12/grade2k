@@ -495,7 +495,7 @@ th.sortable { cursor: pointer; } th.sortable.on { color: var(--accent); }
 .kotc-card.on { border-color: #f59e0b; box-shadow: 0 0 0 2px rgba(245, 158, 11, .35); }
 .kotc-card.self { opacity: .45; cursor: not-allowed; }
 .kotc-card .beaten, .kotc-defeated .beaten { background: #16a34a; color: #fff; }
-.kotc-card .pill { position: absolute; top: 8px; right: 8px; font-size: 10px; }
+.kotc-card .pill { position: absolute; bottom: 8px; right: 8px; font-size: 10px; }
 .kotc-attrs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 10px; }
 .kotc-attrs div { background: var(--bg2); border-radius: 8px; padding: 6px 8px; display: flex; justify-content: space-between; align-items: center; }
 .kotc-attrs small { color: var(--muted); font-size: 11px; }
@@ -532,3 +532,8 @@ th.sortable { cursor: pointer; } th.sortable.on { color: var(--accent); }
 @keyframes kotcCrown { from { transform: translateY(-160px) rotate(-30deg) scale(.4); opacity: 0; } }
 .kotc-end-card.won:not(.crowned) h1 { color: #4ade80; }
 @media (max-width: 640px) { .kotc-vs { grid-template-columns: 1fr; } .kotc-final { font-size: 40px; } }
+.kotc-line { display: flex; flex-direction: column; gap: 4px; }
+.kotc-line-row { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border-radius: 8px; background: var(--bg2); }
+.kotc-line-row span { width: 20px; text-align: center; color: var(--muted); font-weight: 800; }
+.kotc-line-row b { flex: 1; min-width: 0; } .kotc-line-row.you { border: 1px solid #60a5fa; }
+.kotc-order { position: absolute; top: 8px; right: 8px; width: 22px; height: 22px; border-radius: 50%; background: #f59e0b; color: #1a1000; font-weight: 900; font-size: 12px; display: grid; place-items: center; }

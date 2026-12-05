@@ -16,7 +16,7 @@ import { renderCareer, renderCareerNew, renderCareerPlay, renderHighlights, rend
 import { renderProfile } from './ui/profile.js';
 import { renderMixamo } from './ui/mixamo.js';
 import { renderCharacters } from './ui/characters.js';
-import { renderKotc, renderKotcCpu, renderKotcPlay, renderKotcOnline, renderKotcRecords, renderKotcLeaderboard } from './ui/kotc.js';
+import { renderKotc, renderKotcCpu, renderKotcCourt, renderKotcPlay, renderKotcOnline, renderKotcRecords, renderKotcLeaderboard } from './ui/kotc.js';
 import { preloadMixamoBody } from './game/mixamo.js';
 import { renderGlobal, renderPlayerPage, renderAdmin, renderResetPassword } from './ui/online.js';
 import { getMode, setMode, isConfigured, currentUser } from './cloud/cloud.js';
@@ -30,6 +30,7 @@ const routes = [
   [/^#\/characters$/, renderCharacters],
   [/^#\/kotc$/, renderKotc],
   [/^#\/kotc\/cpu$/, renderKotcCpu],
+  [/^#\/kotc\/court$/, renderKotcCourt],
   [/^#\/kotc\/play(\/\w+)?$/, renderKotcPlay],
   [/^#\/kotc\/online$/, renderKotcOnline],
   [/^#\/kotc\/records$/, renderKotcRecords],
