@@ -110,15 +110,12 @@ export async function renderProfile(app) {
         </section>
         <section class="panel">
           <h2>Finishing packages</h2>
-          <p class="muted" style="font-size:13px;margin-top:-6px">Unlocked by this player's level. Dunks also need ${me ? `<b>${esc(displayName(me))}</b>'s` : 'their'} dunk ratings. Flashier = more XP, a little riskier.</p>
+          <p class="muted" style="font-size:13px;margin-top:-6px">Layups unlock with this player's level. Flashier = more XP.</p>
           <h3 style="font-family:var(--display);text-transform:uppercase;margin:6px 0;font-size:16px;color:var(--accent2)">Layups</h3>
           <div style="display:flex;flex-direction:column;gap:6px" id="lay">${LAYUP_PACKAGES.map(pk => pkgRow(pk, lv.level >= pk.level, pk.level > lv.level ? `Level ${pk.level}` : '', pkgs.layup === pk.id)).join('')}</div>
           <h3 style="font-family:var(--display);text-transform:uppercase;margin:14px 0 6px;font-size:16px;color:var(--accent2)">Dunks</h3>
-          <div style="display:flex;flex-direction:column;gap:6px" id="dunk">${DUNK_PACKAGES.map(pk => {
-            const lvOk = lv.level >= pk.level, rOk = meetsReq(me?.attributes, pk.req);
-            const why = !lvOk ? `Level ${pk.level}` : !rOk ? Object.entries(pk.req).map(([k, v]) => `${k === 'vertical' ? 'Vertical' : 'Driving Dunk'} ${v}`).join(' + ') : '';
-            return pkgRow(pk, lvOk && rOk, why, pkgs.dunk === pk.id);
-          }).join('')}</div>
+          <p class="muted" style="font-size:13px;margin:0 0 6px">Every player has every dunk — which one comes out is random each time you throw it down.</p>
+          <div style="display:flex;flex-direction:column;gap:6px">${DUNK_PACKAGES.map(pk => `<div class="form-opt"><div><b>${esc(pk.name)}</b><div class="muted" style="font-size:12px">${esc(pk.desc)}${pk.xp ? ` · +${pk.xp} XP per make` : ''}</div></div><span class="pill" style="background:var(--accent);color:#160800">Unlocked</span></div>`).join('')}</div>
         </section>
       </div>
 
@@ -159,7 +156,7 @@ export async function renderProfile(app) {
       const el = e.target.closest('.form-opt'); if (!el || el.classList.contains('locked')) return;
       upd(x => { x[key] = el.dataset.f; }); toast(`${el.querySelector('b').textContent} equipped`);
     };
-    pick('#lay', 'layupPkg'); pick('#dunk', 'dunkPkg');
+    pick('#lay', 'layupPkg');
     $('#forms', app).onclick = (e) => {
       const el = e.target.closest('.form-opt'); if (!el || el.classList.contains('locked')) return;
       upd(x => { x.shotForm = el.dataset.f; }); toast(`${FORMS.find(f => f.id === el.dataset.f).name} equipped`);

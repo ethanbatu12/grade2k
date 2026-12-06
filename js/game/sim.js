@@ -420,7 +420,12 @@ export class GameSim {
 
     // integrate
     const hanging = this.time < (a.hangUntil || 0);
-    if (hanging) { a.vel.x = 0; a.vel.y = 0; a.vel.z = 0; }
+    if (hanging) {
+      a.vel.x = 0; a.vel.y = 0; a.vel.z = 0;
+      // threw it down from way up: come down onto the rim and hang there (hands on the iron, not floating)
+      const onRim = Math.max(0, HOOP.rimY + 0.05 - a.prof.reach);
+      if (a.pos.y > onRim) a.pos.y += (onRim - a.pos.y) * Math.min(1, dt * 14);
+    }
     else if (!a.onGround) { a.vel.y -= GRAVITY * dt; if (a.contestJump) { a.vel.x *= Math.max(0, 1 - 4 * dt); a.vel.z *= Math.max(0, 1 - 4 * dt); } }
     a.pos.x += a.vel.x * dt; a.pos.y += a.vel.y * dt; a.pos.z += a.vel.z * dt;
     if (a.pos.y <= 0 && !a.onGround) {
@@ -501,7 +506,8 @@ export class GameSim {
     a.facing = Math.atan2(fx, fz);
     // where the body ends up at the top of the jump: just in front of the rim
     // layup / dunk package changes the path, the odds and the look
-    let pkg = kind === 'dunk' ? DUNK_PACKAGES.find(p => p.id === a.pkgs.dunk) : LAYUP_PACKAGES.find(p => p.id === a.pkgs.layup);
+    // dunks: everyone has every dunk — which one comes out is random each time (they all go in just as often)
+    let pkg = kind === 'dunk' ? DUNK_PACKAGES[Math.floor(this.rng() * DUNK_PACKAGES.length)] : LAYUP_PACKAGES.find(p => p.id === a.pkgs.layup);
     pkg = pkg || (kind === 'dunk' ? DUNK_PACKAGES[0] : LAYUP_PACKAGES[0]);
     const floater = kind === 'layup' && pkg.id === 'floater' && d > 2.0;
     if (kind === 'layup' && pkg.id === 'floater' && !floater) pkg = LAYUP_PACKAGES[0]; // too close for a floater
@@ -520,7 +526,7 @@ export class GameSim {
     const vert01 = Math.max(0, Math.min(1, ((at.vertical ?? 60) - 40) / 59));
     const tall01 = Math.max(0, Math.min(1, ((a.data.heightIn ?? 76) - 72) / 16));
     let jump = kind === 'dunk'
-      ? Math.max(0.35, HOOP.rimY + 0.1 + 0.55 * dq + 0.2 * tall01 - prof.reach, 0.3 + 0.5 * vert01 * (0.5 + 0.5 * dq))
+      ? Math.max(0.3, HOOP.rimY + 0.05 + 0.8 * dq + 0.3 * tall01 - prof.reach, 0.25 + 0.95 * Math.pow(vert01, 1.3) * (0.5 + 0.5 * dq))
       : floater ? Math.min(prof.maxJump * 0.6, 0.35) : Math.min(prof.maxJump * 0.8, 0.6);
     const vy = Math.sqrt(2 * GRAVITY * jump);
     const tApex = vy / GRAVITY;
@@ -537,7 +543,7 @@ export class GameSim {
     a.ftMode = false;
     // dunks: the open chance now; the contest is judged at the rim when he throws it down (_dunkContest)
     const cov = kind === 'dunk' ? 0 : this.coverage(a) * (pkg.coverMult ?? 1);
-    const chance = Math.max(0.05, Math.min(kind === 'dunk' ? 0.98 : 0.97, baseChance(a.data, floater ? 'close' : kind, d, speed, cov) + (pkg.chance || 0)));
+    const chance = Math.max(0.05, Math.min(kind === 'dunk' ? 0.98 : 0.97, baseChance(a.data, floater ? 'close' : kind, d, speed, cov) + (kind === 'dunk' ? 0 : pkg.chance || 0)));
     a.action = { type: kind, t: 0, tApex: floater ? tApex * 0.85 : tApex, hoop, kind, released: false, value: 2, chance, moveSpeed: speed, startBall: { ...this.ball.pos }, pkg: pkg.id, pkgName: pkg.name, floater, blockMult: pkg.blockMult ?? 1, startHand: a.dribbleHand,
       dq, gatherT, launchV, launched: gatherT <= 0, hx: hoop.x, hz: hoop.z };
     this.emit('finishStart', { actorId: a.id, kind, pkg: pkg.id });

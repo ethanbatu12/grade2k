@@ -258,7 +258,6 @@ export function equipBest(career, attrs) {
 export const REWARDS = () => [
   ...FORMS.map(f => ({ level: f.level, kind: 'Jumper', name: f.name, desc: f.desc })),
   ...LAYUP_PACKAGES.map(f => ({ level: f.level, kind: 'Layup package', name: f.name, desc: f.desc })),
-  ...DUNK_PACKAGES.map(f => ({ level: f.level, kind: 'Dunk package', name: f.name, desc: f.desc, req: f.req })),
 ].filter(x => x.level > 1).sort((a, b) => a.level - b.level);
 
 export const addLine = (t, l) => { for (const k of Object.keys(emptyLine())) t[k] = (t[k] || 0) + (l[k] || 0); return t; };
