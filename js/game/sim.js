@@ -877,7 +877,25 @@ export class GameSim {
         const cock = Math.sin(Math.max(0, Math.min(1, (k - 0.35) / 0.55)) * Math.PI) * (act.dq || 0);
         return { x: lin.x - fx * cock * 0.42, y: lin.y + cock * 0.22, z: lin.z - fz * cock * 0.42 };
       }
-      if (act.pkg === 'btl') { const dip = Math.sin(Math.min(1, k / 0.7) * Math.PI); return { x: lin.x - fx * dip * 0.25, y: lin.y - dip * H * 0.4, z: lin.z - fz * dip * 0.25 }; }
+      if (act.pkg === 'btl') {
+        // between the legs: the off-side leg kicks up; the strong hand feeds it down between the legs, under that
+        // thigh, the other hand takes it out the far side and both hands bring it up to throw it down
+        const rx = -Math.cos(a.facing), rz = Math.sin(a.facing);                 // character's right
+        const shS = a.data.hand === 'Left' ? -1 : 1, offS = -shS;
+        const P = (side, fwd, y) => ({ x: a.pos.x + fx * fwd + rx * side, y: a.pos.y + y, z: a.pos.z + fz * fwd + rz * side });
+        const keys = [
+          [0.0, P(0, 0.3, H * 0.7)],                    // chest, both hands
+          [0.16, P(shS * 0.06, H * 0.2, H * 0.44)],     // strong hand takes it down in front, between the legs
+          [0.38, P(offS * 0.1, H * 0.08, H * 0.3)],     // under the raised thigh
+          [0.54, P(offS * 0.3, H * 0.06, H * 0.4)],     // out the far side into the other hand
+          [0.68, P(offS * 0.22, H * 0.15, H * 0.62)],   // that hand brings it up the side
+          [0.88, ext],                                  // up over the rim
+        ];
+        if (k >= 0.88) return ext;
+        let i = 0; while (i < keys.length - 2 && k > keys[i + 1][0]) i++;
+        const [k0, p0] = keys[i], [k1, p1] = keys[i + 1], u = (k - k0) / (k1 - k0), e = u * u * (3 - 2 * u);
+        return blend(p0, p1, e);
+      }
       return lin;
     }
     if (a.held) { const H = a.prof.heightM; return { x: a.pos.x + Math.sin(a.facing) * 0.28, y: a.pos.y + H * 0.66, z: a.pos.z + Math.cos(a.facing) * 0.28 }; }

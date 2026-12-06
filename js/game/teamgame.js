@@ -81,6 +81,13 @@ export async function startTeamGame(app, opts) {
   let focusI = mySlot;
   let me = () => { if (spectate) { const i = sim.actors.findIndex(a => a.hasBall); if (i >= 0) focusI = i; return sim.actors[focusI]; } return sim.actors[mySlot]; };
   const myRow = roster[mySlot];
+  // play log (Admin Dashboard): this account started a game with this player, in this mode
+  if (!watch) {
+    const where = role === 'local' ? 'vs CPU' : 'online';
+    const logMode = opts.logMode || (cfg.kotc ? `King of the Court · ${where}` : `${mode} · ${where}`);
+    const opps = roster.filter(r => r.team !== myRow.team).map(r => r.name || displayName(r.build || {})).join(', ');
+    import('../cloud/cloud.js').then(m => m.logPlay({ playerId: myRow.playerId || myRow.build?.id || null, playerName: displayName(myRow.build || {}) || myRow.name || '', mode: logMode, opponent: opps, matchKey: role === 'local' ? null : opts.matchKey, team: myRow.team })).catch(() => {});
+  }
 
   // ---------- models ----------
   const mkBlob = (H) => { const m = new THREE.Mesh(new THREE.CircleGeometry(H * 0.2, 24), new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.3, depthWrite: false })); m.rotation.x = -Math.PI / 2; return m; };

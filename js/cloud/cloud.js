@@ -159,6 +159,21 @@ export async function globalTotals() {
   return ensure(await c.rpc('global_totals'));
 }
 
+// ---------------- play log (who played, with which player, which mode) ----------------
+/** Note that this account started a game. Fire-and-forget: never throws, guests are skipped. */
+export async function logPlay({ playerId = null, playerName = '', mode, opponent = '', matchKey = null, team = null }) {
+  try {
+    if (getMode() !== 'cloud' || !isConfigured() || !mode) return;
+    const c = await getClient();
+    await c.rpc('log_play', { p: { player_id: playerId, player_name: playerName, mode, opponent, match_key: matchKey, team } });
+  } catch {}
+}
+/** Admin: the last `days` days of the play log, with each account's name and email. */
+export async function adminPlayLog(days = 30) {
+  const c = await getClient();
+  return ensure(await c.rpc('admin_play_log', { p_days: days })) || [];
+}
+
 // ---------------- admin ----------------
 export async function isAdmin() {
   try { const c = await getClient(); const { data, error } = await c.rpc('is_admin'); return !error && data === true; }

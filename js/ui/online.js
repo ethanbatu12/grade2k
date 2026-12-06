@@ -4,7 +4,7 @@
 //   #/admin         — admin dashboard (only for accounts listed in public.admins)
 //   #/reset-password — set a new password after clicking the email link
 import { topbar, bindNav, esc, $, toast, ovrColor } from './common.js';
-import { isConfigured, getMode, leaderboard, searchPlayers, playerCard, recentGames, globalTotals, isAdmin, adminAccounts, playersOf, setNewPassword, adminUpdatePlayer } from '../cloud/cloud.js';
+import { isConfigured, getMode, leaderboard, searchPlayers, playerCard, recentGames, globalTotals, isAdmin, adminAccounts, playersOf, setNewPassword, adminUpdatePlayer, adminPlayLog } from '../cloud/cloud.js';
 import { ATTRIBUTES, POSITIONS, calcOverall } from '../data/attributes.js';
 
 const pct = (m, a) => (a ? `${((m / a) * 100).toFixed(1)}%` : '—');
@@ -137,12 +137,14 @@ export async function renderAdmin(app) {
       <div class="panel"><div class="stat-strip">${[['Accounts', x.accounts], ['Players', x.players], ['1v1 games', x.games], ['All games', x.sessions], ['Points scored', x.points]]
         .map(([l, v]) => `<div><b style="font-size:24px">${Number(v || 0).toLocaleString()}</b><div class="muted" style="font-size:12px">${l}</div></div>`).join('')}</div></div>
       <div class="panel" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:220px"><b>🎙️ Announcer lines</b><div class="muted" style="font-size:13px">Nicknames, jokes and custom commentary for each official player.</div></div><button class="btn primary" onclick="location.hash='#/admin/announcer'">Edit announcer</button></div>
+      <div id="playlog"></div>
       <div class="panel"><h2>All accounts (${accounts.length})</h2>
         <div class="table-scroll"><table class="tbl"><thead><tr><th>Display name</th><th>Email</th><th>Joined</th><th>Last sign-in</th><th>Players</th><th>Games</th><th></th></tr></thead><tbody>
         ${accounts.map(a => `<tr><td>${esc(a.display_name || '')}</td><td>${esc(a.email || '')}</td><td>${a.created_at ? when(a.created_at) : '—'}</td><td>${a.last_sign_in_at ? when(a.last_sign_in_at) : '—'}</td>
           <td>${a.players ?? '—'}</td><td>${a.games ?? '—'}</td><td><button class="btn small" data-u="${esc(a.id)}">Players</button></td></tr><tr class="sub" id="u_${esc(a.id)}" hidden><td colspan="7"></td></tr>`).join('')}
         </tbody></table></div></div>
       <div class="panel"><h2>Recent games</h2>${gamesTable(games)}</div>`;
+    mountPlayLog($('#playlog', app));
     $('#body', app).querySelectorAll('[data-u]').forEach(b => b.onclick = async () => {
       const row = document.getElementById(`u_${b.dataset.u}`); const cell = row.firstElementChild;
       row.hidden = !row.hidden; if (row.hidden) return;
@@ -154,6 +156,85 @@ export async function renderAdmin(app) {
       } catch (e) { cell.textContent = e.message; }
     });
   } catch (e) { $('#body', app).innerHTML = failBox(e); }
+}
+
+/** Admin: who played and with which players — two views of the play log (star players · accounts) + the latest games. */
+export async function mountPlayLog(el, days = 30, load = adminPlayLog) {
+  el.innerHTML = '<div class="panel"><p class="muted" style="margin:0">Loading who played…</p></div>';
+  let rows;
+  try { rows = await load(days); }
+  catch (e) {
+    el.innerHTML = `<div class="panel"><h2>Who played</h2><p class="muted" style="margin:0">${/admin_play_log|play_log|function|schema cache/i.test(e.message || '') ? 'Run <b>supabase/play-log.sql</b> in the Supabase SQL Editor to start tracking which accounts play and which star players they use.' : esc(e.message)}</p></div>`;
+    return;
+  }
+  const acctName = (r) => r.display_name || (r.email ? r.email.split('@')[0] : 'Account');
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const top = (m, n = 4) => [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => `${esc(k)}${v > 1 ? ` <span class="muted">×${v}</span>` : ''}`).join(', ');
+  // star players: which official players get used, how often, by whom
+  const stars = new Map();
+  for (const r of rows) {
+    if (!r.official) continue;
+    const s = stars.get(r.player_id) || { name: r.player_name, n: 0, last: r.created_at, accts: new Map(), modes: new Map() };
+    s.n++; if (r.created_at > s.last) s.last = r.created_at;
+    s.accts.set(acctName(r), (s.accts.get(acctName(r)) || 0) + 1);
+    s.modes.set(r.mode, (s.modes.get(r.mode) || 0) + 1);
+    stars.set(r.player_id, s);
+  }
+  const starList = [...stars.values()].sort((a, b) => b.n - a.n);
+  // accounts: who played, how much, with which players, in which modes
+  const accts = new Map();
+  for (const r of rows) {
+    const a = accts.get(r.user_id) || { name: acctName(r), email: r.email || '', n: 0, stars: 0, last: r.created_at, players: new Map(), modes: new Map() };
+    a.n++; if (r.official) a.stars++; if (r.created_at > a.last) a.last = r.created_at;
+    const pn = (r.official ? '⭐ ' : '') + (r.player_name || 'Rookie');
+    a.players.set(pn, (a.players.get(pn) || 0) + 1);
+    a.modes.set(r.mode, (a.modes.get(r.mode) || 0) + 1);
+    accts.set(r.user_id, a);
+  }
+  const acctList = [...accts.values()].sort((a, b) => b.n - a.n);
+  // regular games (vs CPU, shootaround, MyCareer) vs online games (grouped by match: both sides + the result)
+  const isOnline = (r) => !!r.match_key || /online/i.test(r.mode || '');
+  const regular = rows.filter(r => !isOnline(r));
+  const byMatch = new Map();
+  for (const r of rows.filter(isOnline)) { const k = r.match_key || `solo-${r.id}`; if (!byMatch.has(k)) byMatch.set(k, []); byMatch.get(k).push(r); }
+  const who = (r) => `<b>${esc(acctName(r))}</b> <span class="muted">(${r.official ? '⭐ ' : ''}${esc(r.player_name || 'Rookie')})</span>`;
+  const matches = [...byMatch.values()].map(g => {
+    g.sort((a, b) => (a.team ?? 0) - (b.team ?? 0));
+    const t0 = g.filter(r => (r.team ?? 0) === 0), t1 = g.filter(r => r.team === 1);
+    const sides = t1.length ? `${t0.map(who).join(', ')} <span class="muted">vs</span> ${t1.map(who).join(', ')}`
+      : `${g.map(who).join(', ')}${g[0].opponent ? ` <span class="muted">vs ${esc(g[0].opponent)}</span>` : ''}`;
+    const tm = g.find(r => r.score0 != null), kg = g.find(r => r.k_my != null);
+    let result = '<span class="muted">not finished / not saved</span>';
+    if (tm) { const w = tm.winner === 0 ? t0 : tm.winner === 1 ? t1 : []; result = `<b>${tm.score0}–${tm.score1}</b>${w.length ? ` · ${w.map(r => esc(acctName(r))).join(', ')} won` : ''}`; }
+    else if (kg) { result = `<b>${Math.max(kg.k_my, kg.k_opp)}–${Math.min(kg.k_my, kg.k_opp)}</b> · ${esc(kg.k_won ? acctName(kg) : (g.find(r => r !== kg) ? acctName(g.find(r => r !== kg)) : kg.opponent || 'opponent'))} won`; }
+    return { when: g.reduce((t, r) => (r.created_at < t ? r.created_at : t), g[0].created_at), mode: g[0].mode, sides, result };
+  }).sort((a, b) => (a.when < b.when ? 1 : -1));
+  el.innerHTML = `
+    <div class="panel" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <div style="flex:1;min-width:200px"><b>Who's playing</b><div class="muted" style="font-size:13px">${plural(rows.length, 'game')} by ${plural(acctList.length, 'account')} in the last ${days} days · ${regular.length} regular · ${matches.length} online (signed-in players only — guests aren't tracked).</div></div>
+      <div class="seg" id="pl-days">${[7, 30, 90].map(d => `<button type="button" data-d="${d}" class="${d === days ? 'on' : ''}">${d} days</button>`).join('')}</div>
+    </div>
+    <div class="two-col">
+      <div class="panel"><h2>⭐ Star players used</h2>
+        ${starList.length ? `<div class="table-scroll"><table class="tbl"><thead><tr><th>Star player</th><th class="num">Games</th><th>Played by</th><th>Last</th></tr></thead><tbody>
+          ${starList.map(s => `<tr><td><b>${esc(s.name)}</b><div class="muted" style="font-size:12px">${top(s.modes, 3)}</div></td><td class="num">${s.n}</td><td style="font-size:13px">${top(s.accts, 5)}${s.accts.size > 5 ? ` <span class="muted">+${s.accts.size - 5} more</span>` : ''}</td><td class="muted" style="font-size:12px">${when(s.last)}</td></tr>`).join('')}
+        </tbody></table></div>` : '<p class="muted" style="margin:0">Nobody has played as a star player in this time.</p>'}
+      </div>
+      <div class="panel"><h2>👤 Accounts that played</h2>
+        ${acctList.length ? `<div class="table-scroll"><table class="tbl"><thead><tr><th>Account</th><th class="num">Games</th><th>Played as</th><th>Last</th></tr></thead><tbody>
+          ${acctList.map(a => `<tr><td><b>${esc(a.name)}</b><div class="muted" style="font-size:12px">${esc(a.email)}</div><div class="muted" style="font-size:12px">${top(a.modes, 3)}</div></td><td class="num">${a.n}${a.stars ? `<div class="muted" style="font-size:11px">${a.stars} as stars</div>` : ''}</td><td style="font-size:13px">${top(a.players, 5)}</td><td class="muted" style="font-size:12px">${when(a.last)}</td></tr>`).join('')}
+        </tbody></table></div>` : '<p class="muted" style="margin:0">No games yet in this time.</p>'}
+      </div>
+    </div>
+    <div class="panel"><h2>🎮 Regular games <span class="muted" style="font-size:14px">${regular.length}</span></h2>
+      ${regular.length ? `<div class="table-scroll"><table class="tbl"><thead><tr><th>When</th><th>Account</th><th>Played as</th><th>Mode</th><th>Against</th></tr></thead><tbody>
+      ${regular.slice(0, 60).map(r => `<tr><td class="muted" style="font-size:12px;white-space:nowrap">${when(r.created_at)}</td><td>${esc(acctName(r))}</td><td>${r.official ? '⭐ ' : ''}${esc(r.player_name || 'Rookie')}</td><td>${esc(r.mode)}</td><td class="muted" style="font-size:13px">${esc(r.opponent || '—')}</td></tr>`).join('')}
+      </tbody></table></div>` : '<p class="muted" style="margin:0">No regular games in this time.</p>'}</div>
+    <div class="panel"><h2>🌐 Online games <span class="muted" style="font-size:14px">${matches.length}</span></h2>
+      ${matches.length ? `<div class="table-scroll"><table class="tbl"><thead><tr><th>When</th><th>Mode</th><th>Players</th><th>Result</th></tr></thead><tbody>
+      ${matches.slice(0, 60).map(m => `<tr><td class="muted" style="font-size:12px;white-space:nowrap">${when(m.when)}</td><td>${esc(m.mode)}</td><td style="font-size:13px">${m.sides}</td><td style="font-size:13px">${m.result}</td></tr>`).join('')}
+      </tbody></table></div>` : '<p class="muted" style="margin:0">No online games in this time.</p>'}</div>`;
+  el.querySelectorAll('[data-d]').forEach(b => b.onclick = () => mountPlayLog(el, +b.dataset.d, load));
 }
 
 // ---------------- set a new password (from the reset email) ----------------

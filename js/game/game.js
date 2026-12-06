@@ -18,7 +18,7 @@ import { TEMPLATES } from '../data/attributes.js';
 import { getPlayer, getSettings, updateStats, newPlayer, displayName, getProfile, getProg, addXp, logSession, checkAchievements } from '../store.js';
 import { XP, levelFromXp, rankFor, activeForm, FORMS, activePackages, cpuPackages, LAYUP_PACKAGES, DUNK_PACKAGES, DRIBBLE_MOVES } from '../data/levels.js';
 import { toast } from '../ui/common.js';
-import { getMode, recordGame } from '../cloud/cloud.js';
+import { getMode, recordGame, logPlay } from '../cloud/cloud.js';
 import { flushNow, getSyncUser } from '../cloud/sync.js';
 import { keyLabel, esc } from '../ui/common.js';
 
@@ -54,6 +54,8 @@ export async function startGame(app, playerId) {
     if ((opp.appearance?.jersey || '').toLowerCase() === (player.appearance?.jersey || '').toLowerCase()) opp.appearance = { ...opp.appearance, jersey: player.appearance?.jersey === '#f8fafc' ? '#dc2626' : '#f8fafc', jerseyAccent: '#111827' };
   }
   player.team = 0;
+  // play log (Admin Dashboard): this account started a game with this player, in this mode
+  logPlay({ playerId: player.id === 'rookie' ? null : player.id, playerName: displayName(player), mode: { shootaround: 'Shootaround', defender: 'Shootaround + defender', '1v1': '1v1 · vs CPU' }[mode] || mode, opponent: opp ? opp.name || '' : '' });
 
   app.innerHTML = `<div class="game-root"><div class="loading">Loading court…</div></div>`;
   const root = app.querySelector('.game-root');

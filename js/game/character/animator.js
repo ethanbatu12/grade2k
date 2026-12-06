@@ -394,6 +394,14 @@ export class CharacterAnimator {
           if (this.dunkPhase === 'load') {
             hipsY -= (0.1 + 0.05 * dq) * H; T.spine[0] = 0.35; T.chest[0] = 0.1; T.head[0] = -0.15;
             ikWant[SH] = 1; ikWant[OFF] = 1;                       // two hands on the ball at the chest
+          } else if (this.dunkPhase === 'rise' && act.pkg === 'btl') {
+            // between the legs: strong hand feeds it under the raised (off-side) leg, the other hand takes it, then both
+            const both = k < 0.14 || k > 0.74;
+            ikWant[SH] = both || k < 0.46 ? 1 : 0; ikWant[OFF] = both || k > 0.32 ? 1 : 0;
+            if (!ikWant[OFF]) { T['upper' + OFF] = [-0.5, 0, sideSign(OFF) * 1.0]; T['fore' + OFF] = [-0.6, 0, 0]; }
+            if (!ikWant[SH]) { T['upper' + SH] = [-0.5, 0, sideSign(SH) * 1.0]; T['fore' + SH] = [-0.6, 0, 0]; }
+            const curl = Math.sin(Math.max(0, Math.min(1, (k - 0.1) / 0.55)) * Math.PI);   // fold over the leg
+            T.spine[0] = 0.15 + 0.45 * curl; T.chest[0] = 0.1 + 0.15 * curl; T.head[0] = -0.2 - 0.1 * (1 - curl);
           } else if (this.dunkPhase === 'rise') {
             ikWant[SH] = 1; ikWant[OFF] = oneHand ? 0 : 1;
             if (oneHand) T['upper' + OFF] = [-1.1 + 0.4 * k, 0, sideSign(OFF) * 0.9];   // free arm out for balance
@@ -535,7 +543,13 @@ export class CharacterAnimator {
         if (footMode === 'layup' && s === SH) z = -0.08 * H;
         x = side * 0.085 * H;
         const dq = act?.dq ?? 0.5;
-        if (footMode === 'dunkRise') {
+        if (footMode === 'dunkRise' && act?.pkg === 'btl') {
+          // between the legs: the off-side leg kicks up high and out so the ball can go under the thigh
+          const ft = act.t - (act.gatherT || 0), kk = Math.max(0, Math.min(1, ft / (act.tApex || 0.4)));
+          const kick = Math.sin(Math.max(0, Math.min(1, (kk - 0.05) / 0.75)) * Math.PI);
+          if (s === OFF) { y = hipLocalY - legLen * (0.85 - 0.55 * kick); z = (0.04 + 0.26 * kick) * H; x = side * (0.085 + 0.06 * kick) * H; }
+          else { y = hipLocalY - legLen * 0.88; z = -(0.06 + 0.06 * kick) * H; }
+        } else if (footMode === 'dunkRise') {
           // knee drive: the lead (non-shooting-side) knee comes up hard, the takeoff leg trails behind
           const lead = s === OFF;
           y = hipLocalY - legLen * (lead ? 0.5 - 0.08 * dq : 0.82);

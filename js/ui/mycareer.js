@@ -316,7 +316,7 @@ export async function renderCareerPlay(app) {
   return startTeamGame(app, {
     mode: fmt.mode, roster, mySlot: 0, role: 'local', net: null,
     config: { to: fmt.to, quarterLen: fmt.quarterLen, diff: career.diff },
-    teamNames: [me.name, oppTeam.name], introSlot: 0, lines, record: true, skipLocalStats: true, championship: isFinal,
+    teamNames: [me.name, oppTeam.name], introSlot: 0, lines, record: true, skipLocalStats: true, championship: isFinal, logMode: `MyCareer · ${fmt.mode}`,
     xp: career.prog.xp, restartLabel: 'Continue ▶', onRestart: () => { location.hash = '#/career'; },
     onExit: () => { location.hash = '#/career'; },
     onResult: async (res) => {
