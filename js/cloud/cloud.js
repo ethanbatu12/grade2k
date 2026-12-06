@@ -174,6 +174,28 @@ export async function adminPlayLog(days = 30) {
   return ensure(await c.rpc('admin_play_log', { p_days: days })) || [];
 }
 
+// ---------------- MyCareer player assignments ----------------
+/** The official player assigned to me for MyCareer: { id } · null = none · undefined = couldn't check (not set up / offline). */
+export async function myAssignedPlayer() {
+  try {
+    if (getMode() !== 'cloud' || !isConfigured()) return undefined;
+    const c = await getClient();
+    const { data, error } = await c.rpc('my_assigned_player');
+    if (error) return undefined;
+    return data ? { id: data } : null;
+  } catch { return undefined; }
+}
+/** Admin: every assignment { user_id, player_id }. */
+export async function adminAssignments() {
+  const c = await getClient();
+  return ensure(await c.from('player_assignments').select('user_id,player_id')) || [];
+}
+/** Admin: give an account its MyCareer star (playerId null = take it away). */
+export async function adminAssignPlayer(userId, playerId) {
+  const c = await getClient();
+  return ensure(await c.rpc('admin_assign_player', { p_user: userId, p_player: playerId || null }));
+}
+
 // ---------------- admin ----------------
 export async function isAdmin() {
   try { const c = await getClient(); const { data, error } = await c.rpc('is_admin'); return !error && data === true; }

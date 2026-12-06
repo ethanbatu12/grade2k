@@ -7,7 +7,7 @@
 //   #/replay/<id>     watch a highlight (yours, or one a friend shared with you)
 //   #/admin/announcer admin only: nicknames, jokes and custom announcer lines for the official players
 import { topbar, bindNav, esc, $, toast, confirmModal, ovrColor, playerCard } from './common.js';
-import { getMode, isConfigured, isAdmin } from '../cloud/cloud.js';
+import { getMode, isConfigured, isAdmin, myAssignedPlayer } from '../cloud/cloud.js';
 import { getSyncUser } from '../cloud/sync.js';
 import { loadOfficialPlayers } from '../cloud/official.js';
 import { getProfile, displayName } from '../store.js';
@@ -27,18 +27,48 @@ const officialsMap = (list) => Object.fromEntries(list.map(p => [p.id, p]));
 let tab = 'overview';
 const LAST = 'grade2k.careerLast';
 
-async function loadActive() {
+async function loadActive(access = null) {
   const all = await listCareers();
   const id = activeCareerId();
-  return { all, career: all.find(c => c.id === id) || all[0] || null };
+  // with an assigned player, open the career with them unless another (view-only) one was picked on purpose
+  const mine = access?.kind === 'assigned' ? all.find(c => c.playerId === access.id) : null;
+  return { all, career: all.find(c => c.id === id) || mine || all[0] || null, mine };
 }
+
+/**
+ * Who can play which MyCareer:
+ *   free      admin, or the assignments aren't set up yet → any official player, like before
+ *   assigned  this account's star (set on the Admin Dashboard) — the only career you can play and level up
+ *   none      signed in but no star assigned yet
+ *   guest     not signed in (MyCareer players belong to accounts)
+ */
+let accessCache = null;
+async function careerAccess() {
+  if (!isConfigured()) return { kind: 'free' };
+  if (getMode() !== 'cloud') return { kind: 'guest' };
+  if (accessCache && Date.now() - accessCache.t < 60000) return accessCache.v;
+  let v;
+  if (await isAdmin()) v = { kind: 'free' };
+  else { const a = await myAssignedPlayer(); v = a === undefined ? { kind: 'free' } : a ? { kind: 'assigned', id: a.id } : { kind: 'none' }; }
+  accessCache = { t: Date.now(), v };
+  return v;
+}
+const lockedPanel = (access) => access.kind === 'guest'
+  ? '<div class="panel empty"><h2>Sign in to play MyCareer</h2><p class="muted">MyCareer players belong to accounts — sign in and the admin will give you your player.</p><button class="btn primary" data-nav="#/login">Sign in</button></div>'
+  : '<div class="panel empty"><h2>You don\'t have a MyCareer player yet</h2><p class="muted">Ask the admin to assign you your player. Once they do, MyCareer is yours to level up.</p></div>';
+const canPlay = (access, career) => access.kind === 'free' || (access.kind === 'assigned' && career?.playerId === access.id);
 
 // ---------------- overview ----------------
 export async function renderCareer(app) {
   app.innerHTML = `<div class="screen career">${topbar('MyCareer')}<div class="panel"><p class="muted" style="margin:0">Loading your career…</p></div></div>`;
   bindNav(app);
-  const [{ all, career }, officials] = await Promise.all([loadActive(), loadOfficialPlayers(true)]);
-  if (!career) { location.hash = '#/career/new'; return; }
+  const access = await careerAccess();
+  const [{ all, career, mine }, officials] = await Promise.all([loadActive(access), loadOfficialPlayers(true)]);
+  if (!career) {
+    if (access.kind === 'guest' || access.kind === 'none') { app.querySelector('.screen').innerHTML = topbar('MyCareer') + lockedPanel(access); bindNav(app); return; }
+    location.hash = '#/career/new'; return;
+  }
+  const playable = canPlay(access, career);
   setActiveCareer(career.id);
   const byId = officialsMap(officials);
   const player = byId[career.playerId];
@@ -65,7 +95,10 @@ export async function renderCareer(app) {
           <div class="ch-chips"><span class="pill">${stage}</span><span class="pill soon">${myRow.w}-${myRow.l} · #${rank} in standings</span><span class="pill soon">Career ${career.wins}-${career.losses}</span>${career.titles ? `<span class="pill" style="background:#ca8a04;color:#160800">🏆 × ${career.titles}</span>` : ''}</div>
           <div class="lvl"><b>Career Lv ${lv.level}</b><div class="bar"><i style="width:${lvPct}%"></i></div><span class="muted">${lv.into}/${lv.need} XP</span></div>
           <div class="ch-actions">
-            ${next ? `<button class="btn primary big" id="play">▶ Play ${esc(next.round)} vs ${esc(opp.name)}</button>`
+            ${!playable ? `<div class="muted" style="margin-bottom:8px">👀 View only — ${access.kind === 'assigned' ? `your MyCareer player is <b>${esc(displayName(byId[access.id] || { name: 'someone else' }))}</b>` : access.kind === 'guest' ? 'sign in to play MyCareer with your own player' : 'ask the admin to assign you your MyCareer player'}.</div>
+              ${access.kind === 'guest' ? '<button class="btn primary" data-nav="#/login">Sign in</button>' : ''}
+              ${access.kind === 'assigned' ? `<button class="btn primary big" id="mine">${mine ? 'Go to my career ▶' : 'Start my career ▶'}</button>` : ''}`
+            : next ? `<button class="btn primary big" id="play">▶ Play ${esc(next.round)} vs ${esc(opp.name)}</button>`
               : s.done || iAmOut(s) ? `<button class="btn primary big" id="nextSeason">Start Season ${s.n + 1} ▶</button>` : ''}
           </div>
         </div>
@@ -77,6 +110,7 @@ export async function renderCareer(app) {
     bindNav(app);
     $('#tabs', app).onclick = (e) => { const b = e.target.closest('[data-t]'); if (b) { tab = b.dataset.t; draw(); } };
     $('#play', app)?.addEventListener('click', () => { location.hash = '#/career/play'; });
+    $('#mine', app)?.addEventListener('click', () => { if (mine) { setActiveCareer(mine.id); sessionStorage.removeItem(LAST); location.reload(); } else location.hash = '#/career/new'; });
     $('#nextSeason', app)?.addEventListener('click', async () => {
       if (!s.done) simRest(career, byId);
       career.history.push(seasonSummary(career));
@@ -85,7 +119,7 @@ export async function renderCareer(app) {
       await saveCareer(career).catch(e => toast(e.message));
       sessionStorage.removeItem(LAST); location.reload();
     });
-    $('#switch', app).onclick = () => careersModal(all, career);
+    $('#switch', app).onclick = () => careersModal(all, career, access);
     $('[data-dismiss]', app)?.addEventListener('click', () => { sessionStorage.removeItem(LAST); draw(); });
     app.querySelectorAll('[data-watch]').forEach(b => b.onclick = () => { location.hash = `#/replay/${b.dataset.watch}`; });
     drawTab($('#tab', app), career, byId, officials);
@@ -219,14 +253,16 @@ const box = (l, v) => `<div><b style="font-size:22px">${v}</b><div class="muted"
 const gameRow = (g) => `<div class="friend-row"><span class="grade sm g-${esc(g.grade[0])}">${esc(g.grade)}</span><div class="fr-main"><b style="color:${g.won ? '#4ade80' : '#f87171'}">${g.won ? 'W' : 'L'} ${g.myScore}-${g.oppScore}</b> vs ${esc(g.opp)} <span class="muted">· ${esc(g.round)}</span>
   <div class="fr-status">${g.line.pts} pts · ${g.line.reb} reb · ${g.line.ast} ast</div></div></div>`;
 
-function careersModal(all, current) {
+function careersModal(all, current, access = { kind: 'free' }) {
+  const own = (c) => canPlay(access, c);
+  const canNew = access.kind === 'free' || (access.kind === 'assigned' && !all.some(c => c.playerId === access.id));
   const root = document.getElementById('modal-root');
   root.innerHTML = `<div class="modal-bg"><div class="panel modal" style="width:min(520px,94vw)"><h2>Your careers</h2>
     <div class="friend-list">${all.map(c => `<div class="friend-row"><div class="fr-main"><b>${esc(c.playerName)}</b> <span class="muted">· Season ${c.season.n} · ${c.wins}-${c.losses} · Lv ${levelFromXp(c.prog.xp).level}</span></div>
-      ${c.id === current.id ? '<span class="pill">Playing</span>' : `<button class="btn small primary" data-use="${esc(c.id)}">Play</button>`}<button class="btn small ghost" data-del="${esc(c.id)}">✕</button></div>`).join('')}</div>
-    <div class="row"><button class="btn" data-a="no">Close</button><button class="btn primary" data-a="new">+ New career</button></div></div></div>`;
+      ${own(c) ? '' : '<span class="pill soon">View only</span>'}${c.id === current.id ? '<span class="pill">Open</span>' : `<button class="btn small primary" data-use="${esc(c.id)}">${own(c) ? 'Play' : 'View'}</button>`}${access.kind === 'assigned' && c.playerId === access.id ? '' : `<button class="btn small ghost" data-del="${esc(c.id)}">✕</button>`}</div>`).join('')}</div>
+    <div class="row"><button class="btn" data-a="no">Close</button>${canNew ? `<button class="btn primary" data-a="new">${access.kind === 'assigned' ? '+ Start my career' : '+ New career'}</button>` : ''}</div></div></div>`;
   root.querySelector('[data-a=no]').onclick = () => { root.innerHTML = ''; };
-  root.querySelector('[data-a=new]').onclick = () => { root.innerHTML = ''; location.hash = '#/career/new'; };
+  root.querySelector('[data-a=new]')?.addEventListener('click', () => { root.innerHTML = ''; location.hash = '#/career/new'; });
   root.querySelectorAll('[data-use]').forEach(b => b.onclick = () => { setActiveCareer(b.dataset.use); root.innerHTML = ''; sessionStorage.removeItem(LAST); location.reload(); });
   root.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
     root.innerHTML = '';
@@ -238,10 +274,19 @@ function careersModal(all, current) {
 export async function renderCareerNew(app) {
   app.innerHTML = `<div class="screen career">${topbar('New MyCareer')}<div class="panel"><p class="muted" style="margin:0">Loading the official players…</p></div></div>`;
   bindNav(app);
+  const access = await careerAccess();
+  if (access.kind === 'guest' || access.kind === 'none') { app.querySelector('.screen').innerHTML = topbar('New MyCareer') + lockedPanel(access); bindNav(app); return; }
   const officials = await loadOfficialPlayers(true);
   if (!officials.length) { app.querySelector('.panel').innerHTML = '<p class="muted">Couldn\'t load the official players — check your internet and try again.</p>'; return; }
-  let pick = officials[0].id, format = '3v3', diff = 'pro', preview = null, alive = true;
-  const sorted = [...officials].sort((a, b) => calcOverall(b.attributes, b.position) - calcOverall(a.attributes, a.position));
+  if (access.kind === 'assigned') {
+    // one career with your player, and it keeps going: if it exists, go back to it
+    const mine = (await listCareers()).find(c => c.playerId === access.id);
+    if (mine) { setActiveCareer(mine.id); location.hash = '#/career'; return; }
+    if (!officials.some(p => p.id === access.id)) { app.querySelector('.panel').innerHTML = '<p class="muted">Your MyCareer player isn\'t an official player anymore — ask the admin to assign you a new one.</p>'; return; }
+  }
+  const locked = access.kind === 'assigned';
+  let pick = locked ? access.id : officials[0].id, format = '3v3', diff = 'pro', preview = null, alive = true;
+  const sorted = [...officials].sort((a, b) => calcOverall(b.attributes, b.position) - calcOverall(a.attributes, a.position)).filter(p => !locked || p.id === access.id);
   app.innerHTML = `
   <div class="screen career">
     ${topbar('New MyCareer')}
@@ -249,8 +294,8 @@ export async function renderCareerNew(app) {
       <div class="char-stage" id="stage"></div>
       <div class="ch-info" id="pinfo"></div>
     </div>
-    <div class="panel"><h2 class="sec">Choose your player <span class="muted">${officials.length} official players</span></h2>
-      <p class="muted" style="margin:-4px 0 12px">MyCareer is played with the official players — their real ratings, exactly as the game's owner made them.</p>
+    <div class="panel"><h2 class="sec">${locked ? 'Your player' : `Choose your player <span class="muted">${officials.length} official players</span>`}</h2>
+      <p class="muted" style="margin:-4px 0 12px">${locked ? 'This is your MyCareer player — the admin gave them to you. Level them up season after season: this one career keeps going.' : 'MyCareer is played with the official players — their real ratings, exactly as the game\'s owner made them.'}</p>
       <div class="pick-grid" id="grid">${sorted.map(p => playerCard({ ...p, official: true }, { clickable: true, extraClass: p.id === pick ? 'on' : '' })).join('')}</div></div>
   </div>`;
   bindNav(app);
@@ -288,8 +333,10 @@ export async function renderCareerNew(app) {
 // ---------------- play the next game ----------------
 export async function renderCareerPlay(app) {
   app.innerHTML = '<div class="loading">Loading game…</div>';
-  const [{ career }, officials, lines] = await Promise.all([loadActive(), loadOfficialPlayers(true), loadAnnouncerLines()]);
+  const access = await careerAccess();
+  const [{ career }, officials, lines] = await Promise.all([loadActive(access), loadOfficialPlayers(true), loadAnnouncerLines()]);
   if (!career) { location.hash = '#/career/new'; return; }
+  if (!canPlay(access, career)) { toast('That career is view-only'); location.hash = '#/career'; return; }
   const byId = officialsMap(officials);
   const s = career.season, game = nextGame(s);
   if (!game) { location.hash = '#/career'; return; }

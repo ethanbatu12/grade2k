@@ -4,8 +4,9 @@
 //   #/admin         — admin dashboard (only for accounts listed in public.admins)
 //   #/reset-password — set a new password after clicking the email link
 import { topbar, bindNav, esc, $, toast, ovrColor } from './common.js';
-import { isConfigured, getMode, leaderboard, searchPlayers, playerCard, recentGames, globalTotals, isAdmin, adminAccounts, playersOf, setNewPassword, adminUpdatePlayer, adminPlayLog } from '../cloud/cloud.js';
+import { isConfigured, getMode, leaderboard, searchPlayers, playerCard, recentGames, globalTotals, isAdmin, adminAccounts, playersOf, setNewPassword, adminUpdatePlayer, adminPlayLog, adminAssignments, adminAssignPlayer } from '../cloud/cloud.js';
 import { ATTRIBUTES, POSITIONS, calcOverall } from '../data/attributes.js';
+import { displayName } from '../store.js';
 
 const pct = (m, a) => (a ? `${((m / a) * 100).toFixed(1)}%` : '—');
 const ppg = (r) => (r.games + r.sessions ? (r.pts / (r.games + r.sessions)).toFixed(1) : '0.0');
@@ -131,7 +132,15 @@ export async function renderAdmin(app) {
     return;
   }
   try {
-    const [tot, accounts, games] = await Promise.all([globalTotals(), adminAccounts(), recentGames({ limit: 40 })]);
+    const [tot, accounts, games, officials, assigns] = await Promise.all([globalTotals(), adminAccounts(), recentGames({ limit: 40 }),
+      import('../cloud/official.js').then(m => m.loadOfficialPlayers(true)), adminAssignments().catch(() => null)]);
+    const assigned = new Map((assigns || []).map(a => [a.user_id, a.player_id]));
+    const ownerOf = new Map((assigns || []).map(a => [a.player_id, a.user_id]));
+    const acctLabel = (id) => { const a = accounts.find(x => x.id === id); return a ? (a.display_name || (a.email || '').split('@')[0]) : 'someone'; };
+    const starSelect = (uid) => assigns == null ? '<span class="muted" style="font-size:12px">run assigned-players.sql</span>'
+      : `<select class="input" data-assign="${esc(uid)}" style="min-width:170px;padding:4px 6px"><option value="">— none —</option>${[...officials].sort((a, b) => displayName(a).localeCompare(displayName(b))).map(p => {
+          const taken = ownerOf.get(p.id), mine = assigned.get(uid) === p.id;
+          return `<option value="${esc(p.id)}" ${mine ? 'selected' : ''}>${esc(displayName(p))}${taken && !mine ? ` (${esc(acctLabel(taken))})` : ''}</option>`; }).join('')}</select>`;
     const x = Array.isArray(tot) ? tot[0] : tot;
     $('#body', app).innerHTML = `
       <div class="panel"><div class="stat-strip">${[['Accounts', x.accounts], ['Players', x.players], ['1v1 games', x.games], ['All games', x.sessions], ['Points scored', x.points]]
@@ -139,12 +148,24 @@ export async function renderAdmin(app) {
       <div class="panel" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:220px"><b>🎙️ Announcer lines</b><div class="muted" style="font-size:13px">Nicknames, jokes and custom commentary for each official player.</div></div><button class="btn primary" onclick="location.hash='#/admin/announcer'">Edit announcer</button></div>
       <div id="playlog"></div>
       <div class="panel"><h2>All accounts (${accounts.length})</h2>
-        <div class="table-scroll"><table class="tbl"><thead><tr><th>Display name</th><th>Email</th><th>Joined</th><th>Last sign-in</th><th>Players</th><th>Games</th><th></th></tr></thead><tbody>
+        <div class="table-scroll"><table class="tbl"><thead><tr><th>Display name</th><th>Email</th><th>Joined</th><th>Last sign-in</th><th>MyCareer player</th><th>Players</th><th>Games</th><th></th></tr></thead><tbody>
         ${accounts.map(a => `<tr><td>${esc(a.display_name || '')}</td><td>${esc(a.email || '')}</td><td>${a.created_at ? when(a.created_at) : '—'}</td><td>${a.last_sign_in_at ? when(a.last_sign_in_at) : '—'}</td>
-          <td>${a.players ?? '—'}</td><td>${a.games ?? '—'}</td><td><button class="btn small" data-u="${esc(a.id)}">Players</button></td></tr><tr class="sub" id="u_${esc(a.id)}" hidden><td colspan="7"></td></tr>`).join('')}
+          <td>${starSelect(a.id)}</td><td>${a.players ?? '—'}</td><td>${a.games ?? '—'}</td><td><button class="btn small" data-u="${esc(a.id)}">Players</button></td></tr><tr class="sub" id="u_${esc(a.id)}" hidden><td colspan="8"></td></tr>`).join('')}
         </tbody></table></div></div>
       <div class="panel"><h2>Recent games</h2>${gamesTable(games)}</div>`;
     mountPlayLog($('#playlog', app));
+    // MyCareer player for each account (one account per star; the server double-checks)
+    $('#body', app).querySelectorAll('[data-assign]').forEach(sel => sel.onchange = async () => {
+      const uid = sel.dataset.assign, pid = sel.value || null, before = assigned.get(uid) || '';
+      if (pid && ownerOf.get(pid) && ownerOf.get(pid) !== uid) { toast(`${displayName(officials.find(p => p.id === pid) || {})} already belongs to ${acctLabel(ownerOf.get(pid))} — set theirs to none first`); sel.value = before; return; }
+      sel.disabled = true;
+      try {
+        await adminAssignPlayer(uid, pid);
+        if (before) ownerOf.delete(before); if (pid) { assigned.set(uid, pid); ownerOf.set(pid, uid); } else assigned.delete(uid);
+        toast(pid ? `${acctLabel(uid)} → ${displayName(officials.find(p => p.id === pid) || {})}` : `${acctLabel(uid)} has no MyCareer player now`);
+      } catch (e) { toast(e.message); sel.value = before; }
+      sel.disabled = false;
+    });
     $('#body', app).querySelectorAll('[data-u]').forEach(b => b.onclick = async () => {
       const row = document.getElementById(`u_${b.dataset.u}`); const cell = row.firstElementChild;
       row.hidden = !row.hidden; if (row.hidden) return;
