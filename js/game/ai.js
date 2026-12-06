@@ -83,6 +83,8 @@ export class CpuBrain {
     }
     this.releaseAt = null;
     if (act) return cmd;
+    // dribble picked up (after a spin move / euro gather): no more dribbling — go up with it
+    if (me.held && me.hasBall) { cmd.shoot = true; return cmd; }
 
     const toHx = hoop.x - me.pos.x, toHz = hoop.z - me.pos.z, dist = len(toHx, toHz);
     // streetball: after a defensive rebound or steal, take it back past the arc first
@@ -149,7 +151,7 @@ export class CpuBrain {
     if (opp && oppD < 1.7 && oppBetween > 0.2 && !opp.stumble && me.moveCd <= 0 && dist > 2.5 &&
         rng() < dt * (a.ballHandle / 100) * 2.2 * (0.5 + d.iq) * (big ? 0.5 : 1)) {
       const shooter = a.threePoint > 70 || a.midRange > 70;
-      const pool = ['cross', 'cross', 'btl', 'btb', 'hesi', 'spin', 'dspin', ...(shooter ? ['stepback', 'stepback'] : [])];
+      const pool = ['cross', 'cross', 'btl', 'btb', 'hesi', 'dspin', ...(dist < 4.5 ? ['spin'] : []), ...(shooter ? ['stepback', 'stepback'] : [])];
       cmd.move = pool[Math.floor(rng() * pool.length)];
       cmd.moveX = (rng() - 0.5); cmd.moveZ = (rng() - 0.5);
       this.plan = cmd.move === 'stepback' && dist + 1.2 <= maxD ? 'shoot' : rng() < 0.6 ? 'drive' : null;

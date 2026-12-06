@@ -514,9 +514,13 @@ export class GameSim {
     const gatherT = kind === 'dunk' ? 0.17 - 0.05 * dq : 0;
     const gv = Math.min(speed, 4.2);
     const travel = Math.max(0, d - stopAt - gv * gatherT);
-    // every dunk gets the hand over the rim: weak dunkers just barely, great ones rise way above it
+    // every dunk gets the hand over the rim: weak dunkers just barely, great ones rise way above it — and
+    // bouncy players get their feet well off the floor even when they're tall enough not to need it
+    // (and size: a 7-footer throws it down from higher over the rim than a 6-footer with the same bounce)
+    const vert01 = Math.max(0, Math.min(1, ((at.vertical ?? 60) - 40) / 59));
+    const tall01 = Math.max(0, Math.min(1, ((a.data.heightIn ?? 76) - 72) / 16));
     let jump = kind === 'dunk'
-      ? Math.max(0.35, HOOP.rimY + 0.1 + 0.4 * dq - prof.reach)
+      ? Math.max(0.35, HOOP.rimY + 0.1 + 0.55 * dq + 0.2 * tall01 - prof.reach, 0.3 + 0.5 * vert01 * (0.5 + 0.5 * dq))
       : floater ? Math.min(prof.maxJump * 0.6, 0.35) : Math.min(prof.maxJump * 0.8, 0.6);
     const vy = Math.sqrt(2 * GRAVITY * jump);
     const tApex = vy / GRAVITY;
@@ -614,7 +618,7 @@ export class GameSim {
       // weak handlers have to finish more of each move before the next one can start
       const sk = act.skill ?? 0.5;
       const comboNow = !MOVES[act.move].post && (
-        (sk >= 0.3 && k >= 0.62 + 0.26 * (1 - sk) && a.queuedMove && this.time < a.queuedMove.until && act.move !== 'stepback') ||
+        (sk >= 0.3 && k >= 0.62 + 0.26 * (1 - sk) && a.queuedMove && this.time < a.queuedMove.until && act.move !== 'stepback' && act.move !== 'spin' && act.move !== 'euro') ||
         (a.queuedShot && this.time < a.queuedShot && k >= (act.move === 'stepback' ? 0.68 : 0.55) + 0.2 * (1 - sk)));
       if (k >= 1 || comboNow) {
         // hand the ball back to the normal dribble without a pop: start the next bounce from where the move left it
@@ -623,8 +627,9 @@ export class GameSim {
           a.dribblePhase = Math.acos(Math.max(0, Math.min(1, (endY - BALL.r) / (handY - BALL.r))));
         }
         a.action = null; a.lastMoveEnd = this.time;
-        // the euro is a gather: the dribble is over — next is the finish (E dunk / layup, G layup) or a pass
-        if (act.move === 'euro' && a.hasBall) { a.held = true; a.heldSpot = { x: a.pos.x, z: a.pos.z }; a.euroUntil = this.time + 0.75; a.queuedMove = null; }
+        // the euro and the spin move (V) are gathers: the dribble is over — next is the finish (E dunk / layup / jumper,
+        // G layup) or a pass. (The spin dribble on T keeps the dribble alive.)
+        if ((act.move === 'euro' || act.move === 'spin') && a.hasBall) { a.held = true; a.heldSpot = { x: a.pos.x, z: a.pos.z }; a.euroUntil = this.time + 0.75; a.queuedMove = null; }
         // cooldown: two moves flow straight into each other; past that, chaining gets slower (no spamming) —
         // better handlers recover sooner
         // free combos: an elite handler strings 3 moves together, an average one 2, a weak one just 1
@@ -708,7 +713,9 @@ export class GameSim {
       } else timing = o.defending ? 0.3 : 0.15;                              // hands up on the floor / just standing there
       const at = o.data.attributes || {};
       const q = Math.max(0, Math.min(1, (((at.interiorDefense ?? 60) + (at.block ?? 60)) / 2 - 35) / 60));
-      c = Math.max(c, close * timing * (0.55 + 0.45 * q));
+      // size matters at the rim: a bigger dunker goes up over a smaller defender; a small one gets swallowed
+      const hd = Math.max(-1, Math.min(1, ((a.data.heightIn ?? 76) - (o.data.heightIn ?? 76)) / 10));
+      c = Math.max(c, close * timing * (0.55 + 0.45 * q) * (1 - 0.35 * hd));
     }
     // great dunkers power through: a contest hurts a top dunker about half as much as a weak one
     return Math.min(1, c * (1.15 - 0.65 * (a.action?.dq || 0)));
