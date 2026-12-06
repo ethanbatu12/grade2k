@@ -68,7 +68,8 @@ export function meterFor(p, kind, dist = 4, coverage = 0) {
     window,                                  // half-width of the light green zone
     // dark green (perfect) is a sliver: ~a quarter of the green for a 75 shooter, and it shrinks fast when you're covered
     // (divide the light-green form boost back out so the two boosts don't multiply together)
-    dark: window / (p.form?.window || 1) * (0.2 + rating * 0.0014) * coverF * coverF * (p.form?.dark || 1),
+    // past your range the perfect sliver shrinks even faster: a perfect from way out is rare
+    dark: window / (p.form?.window || 1) * (0.2 + rating * 0.0014) * coverF * coverF * (p.form?.dark || 1) * (kind === 'ft' ? 1 : 1 - 0.75 * beyondRange(p, dist)),
   };
 }
 
@@ -118,11 +119,9 @@ export function gradeTiming(meter, release) {
 /** Final make chance. Dark green always goes in; light green is strong but distance and coverage still count. */
 export function finalChance(base, timing, dist, coverage = 0, p = null) {
   const over = p ? beyondRange(p, dist) : Math.max(0, Math.min(1, (dist - 8.2) / 3));
-  // perfect: automatic when open and in your range; past your range even a perfect release can miss
-  if (timing.dark) {
-    const rangeCap = 1 - over * 0.8;                       // 1 m past range ≈ 73% · 3 m past (half court-ish) ≈ 20%
-    return coverage < 0.35 ? rangeCap : Math.max(0.03, (1 - (coverage - 0.35) * 1.5) * rangeCap);
-  }
+  // perfect: always goes in — any distance, any contest. What makes it hard is the perfect window itself, which
+  // shrinks the farther out you are and the more you're covered (see meterFor).
+  if (timing.dark) return 1;
   if (timing.green) {
     const distCap = (dist > 9.5 ? 0.62 : dist > 8.5 ? 0.76 : dist > 7.5 ? 0.82 : dist > 5.5 ? 0.86 : 0.9) * (1 - over * 0.85);
     // a light green is NOT safe under pressure: every bit of contest (and better defenders contest more) cuts it
@@ -191,7 +190,7 @@ export function aimPoint(hoop, from, make, badness, rng = Math.random) {
     // short / long misses are more common than left / right
     // close-range misses need a bigger miss to not just roll in off a soft touch
     // most misses clank off the rim / backboard; only some of the very worst releases are true airballs
-    let mag = (0.18 + rng() * 0.13) * (d < 2.5 ? 1.3 : 1);
+    let mag = (0.22 + rng() * 0.11) * (d < 2.5 ? 1.3 : 1);   // far enough off to clearly hit iron (no in-and-out teases)
     if (badness > 0.7) mag *= rng() < 0.22 ? 1.9 : 1.15;
     else mag *= 1 + 0.15 * badness;
     const t = rng() < 0.7 ? (rng() < 0.5 ? 0 : Math.PI) + (rng() - 0.5) * 0.8 : (rng() < 0.5 ? 1 : -1) * Math.PI / 2 + (rng() - 0.5) * 0.6;

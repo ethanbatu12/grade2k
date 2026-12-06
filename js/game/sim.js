@@ -668,7 +668,7 @@ export class GameSim {
     const from = this._handPos(a);
     const to = aimPoint(act.hoop, from, make, 1 - (timing.mult ?? 1), this.rng);
     const vel = solveLaunch(from, to, arcFor(act.zone.dist, act.kind));
-    this._launch(a, from, vel, { kind: act.kind, value: act.value, hoopSide: act.hoop.side, green: timing.green, dist: act.zone?.dist });
+    this._launch(a, from, vel, { kind: act.kind, value: act.value, hoopSide: act.hoop.side, green: timing.green, dist: act.zone?.dist, willMake: make });
     act.released = true; act.lockFeet = false;
     if (act.kind !== 'ft') this._checkBlock(a, from, act.hoop, (a.data.form?.blockMult ?? 1) * (act.style === 'hook' ? 0.5 : act.style === 'fade' ? 0.6 : 1));
     const s = a.stats;
@@ -737,7 +737,12 @@ export class GameSim {
     let vel;
     if (act.type === 'dunk') {
       // ball is already over the rim: push it down through (or off the front rim on a miss)
-      if (make) vel = { x: (h.x - from.x) * 6, y: -5.5, z: (h.z - from.z) * 6 };
+      if (make) {
+        // start it just over the middle of the rim and throw it straight down (never off the iron)
+        const ox = from.x - h.x, oz = from.z - h.z, ol = Math.hypot(ox, oz) || 1, r0 = Math.min(ol, 0.06);
+        from.x = h.x + ox / ol * r0; from.z = h.z + oz / ol * r0; from.y = Math.max(from.y, HOOP.rimY + 0.22);
+        vel = { x: -ox / ol * r0 * 4, y: -5.5, z: -oz / ol * r0 * 4 };
+      }
       else {
         // missed: it clanks off the back of the rim and kicks back out toward the dunker (not a roll-in)
         const ox = from.x - h.x, oz = from.z - h.z, ol = Math.hypot(ox, oz) || 1, sd = (this.rng() - 0.5) * 0.8;
@@ -750,7 +755,7 @@ export class GameSim {
       const to = aimPoint(h, from, make, 0, this.rng);
       vel = solveApex(from, to, HOOP.rimY + (act.floater ? 1.1 : 0.5)); // soft kiss over the front rim (floaters arc high)
     }
-    this._launch(a, from, vel, { kind: act.type, value: 2, hoopSide: h.side, green: false, pkg: act.pkg });
+    this._launch(a, from, vel, { kind: act.type, value: 2, hoopSide: h.side, green: false, pkg: act.pkg, willMake: make });
     act.released = true; act.relT = act.t;
     a.stats.fga++;
     this._checkBlock(a, from, h, (act.type === 'dunk' ? 0.55 * (1.25 - 0.5 * (act.dq || 0)) : 0.9) * act.blockMult);
@@ -1041,6 +1046,16 @@ export class GameSim {
     }
     const sub = dt / BALL_SUBSTEPS;
     for (let i = 0; i < BALL_SUBSTEPS; i++) {
+      // a shot the game decided goes in, coming down onto the hoop: guide it to the middle so it can't rim out
+      const sh = b.shot;
+      if (sh && sh.willMake && !sh.resolved && sh.kind !== 'dunk' && b.vel.y < 0) {
+        const hh = HOOPS.find(x => x.side === sh.hoopSide);
+        if (hh && b.pos.y < HOOP.rimY + 0.45 && b.pos.y > HOOP.rimY - 0.1 && Math.hypot(b.pos.x - hh.x, b.pos.z - hh.z) < HOOP.rimR + 0.2) {
+          const k = Math.min(1, sub * 14);
+          b.pos.x += (hh.x - b.pos.x) * k; b.pos.z += (hh.z - b.pos.z) * k;
+          b.vel.x *= 1 - k; b.vel.z *= 1 - k;
+        }
+      }
       stepBall(b, sub, (type, data) => this._onBallEvent(type, data));
     }
     this._midAirBlock();
@@ -1057,7 +1072,11 @@ export class GameSim {
       // everyone in reach competes; rebounding ratings give a longer reach and win close battles
       const missedShot = b.shot && b.shot.resolved && !b.shot.made && this.time - (b.shot.at || 0) < 6;
       let best = null, bestScore = -Infinity;
+      // no goaltending: a shot that hasn't hit the rim or glass yet can't be grabbed above the rim
+      // (only once it's come down below the rim — an airball — or bounced off something)
+      const inFlight = b.shot && !b.shot.resolved && !b.shot.touched && b.shot.kind !== 'ft' && b.pos.y > HOOP.rimY - 0.25;
       for (const a of this.actors) {
+        if (inFlight) break;
         if (a.action && !a.action.released && a.action.type !== 'pass') continue;
         if (b.pass && a.id === b.pass.by && this.time - b.pass.t0 < 0.45) continue; // can't catch your own pass
         const rb = b.shot && b.shot.team === a.team ? a.data.attributes.offRebound : a.data.attributes.defRebound;
@@ -1120,6 +1139,7 @@ export class GameSim {
       this.emit('swish', { hoopSide: data.hoop.side });
       return;
     }
+    if ((type === 'rim' || type === 'board') && b.shot) b.shot.touched = true;
     if (type === 'floor') { this._resolveMissIfOpen(); b.pass = null; }
     this.emit(type, { speed: data.speed, hoopSide: data.hoop?.side });
   }
@@ -1290,7 +1310,7 @@ export class GameSim {
   /** Early in its flight, a shot that passes right by an airborne defender's hand can still be swatted. */
   _midAirBlock() {
     const b = this.ball, sh = b.shot;
-    if (!sh || sh.resolved || sh.kind === 'ft' || this.time - (sh.t0 ?? -9) > 0.5 || b.vel.y < -1.5) return;
+    if (!sh || sh.resolved || sh.kind === 'ft' || this.time - (sh.t0 ?? -9) > 0.5 || b.vel.y < 0) return;   // only on the way up — touching it on the way down is goaltending
     const shooter = this.actorById(sh.by); if (!shooter) return;
     for (const o of this.actors) {
       if (o.team === sh.team || o.onGround) continue;

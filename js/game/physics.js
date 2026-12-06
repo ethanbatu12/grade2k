@@ -99,6 +99,7 @@ function collideBox(b, min, max, fallback, rest, friction, emit, type, h) {
 function bounce(b, nx, ny, nz, rest, friction, emit, type, h) {
   const vn = b.vel.x * nx + b.vel.y * ny + b.vel.z * nz;
   if (vn >= 0) return; // already separating
+  if (b.shot && (type === 'rim' || type === 'board')) b.shot.touched = true;   // any touch on the rim / glass (goaltending rule)
   // split into normal and tangent parts; reflect normal, damp tangent
   const tx = b.vel.x - vn * nx, ty = b.vel.y - vn * ny, tz = b.vel.z - vn * nz;
   // full friction only on real impacts; resting/rolling contact barely slows the ball
