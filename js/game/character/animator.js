@@ -48,6 +48,7 @@ function footwork(move, s0, h, spinDir) {
       { f: s1, k0: 0.2, k1: 0.58, side: s1 * 0.12, fwd: 0.02, lift: 0.06 },           // …and hop back, both feet landing square to shoot
       { f: s0, k0: 0.14, k1: 0.52, side: s0 * 0.12, fwd: -0.02, lift: 0.05 },
     ];
+    case 'dspin':
     case 'spin': { const pv = spinDir > 0 ? -1 : 1; return [                              // reverse pivot: one foot pivots, the other swings around
       { f: -pv, k0: 0.08, k1: 0.42, side: -pv * 0.16, fwd: -0.16, lift: 0.07 },
       { f: pv, k0: 0.4, k1: 0.74, side: pv * 0.13, fwd: 0.1, lift: 0.07 },
@@ -256,6 +257,12 @@ export class CharacterAnimator {
           for (const s2 of ['L', 'R']) { T['upper' + s2] = [-0.75, 0, sideSign(s2) * 0.2]; T['fore' + s2] = [-1.0, 0, 0]; }
           break;
         }
+        case 'dspin': // spin dribble: same turn, but the ball hand stays low pushing the ball down — still dribbling
+          T.chest[1] = act.spinDir * 0.35 * arc; T.head[1] = act.spinDir * 0.25 * arc;
+          hipsY -= 0.05 * H * arc; T.spine[0] += 0.1 * arc;
+          T['upper' + DH] = [-0.15, 0, sideSign(DH) * 0.35]; T['fore' + DH] = [-0.35, 0, 0];
+          T['upper' + DO] = [-0.4, 0, sideSign(DO) * (0.6 + 0.4 * arc)]; T['fore' + DO] = [-0.6, 0, 0];
+          break;
         case 'spin': // shoulders lead the turn, ball tucked to the hip, off arm sealing the defender
           T.chest[1] = act.spinDir * 0.35 * arc; T.head[1] = act.spinDir * 0.25 * arc;
           hipsY -= 0.03 * H * arc;

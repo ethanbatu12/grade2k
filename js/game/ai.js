@@ -149,7 +149,7 @@ export class CpuBrain {
     if (opp && oppD < 1.7 && oppBetween > 0.2 && !opp.stumble && me.moveCd <= 0 && dist > 2.5 &&
         rng() < dt * (a.ballHandle / 100) * 2.2 * (0.5 + d.iq) * (big ? 0.5 : 1)) {
       const shooter = a.threePoint > 70 || a.midRange > 70;
-      const pool = ['cross', 'cross', 'btl', 'btb', 'hesi', 'spin', ...(shooter ? ['stepback', 'stepback'] : [])];
+      const pool = ['cross', 'cross', 'btl', 'btb', 'hesi', 'spin', 'dspin', ...(shooter ? ['stepback', 'stepback'] : [])];
       cmd.move = pool[Math.floor(rng() * pool.length)];
       cmd.moveX = (rng() - 0.5); cmd.moveZ = (rng() - 0.5);
       this.plan = cmd.move === 'stepback' && dist + 1.2 <= maxD ? 'shoot' : rng() < 0.6 ? 'drive' : null;

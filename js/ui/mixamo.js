@@ -9,7 +9,7 @@ const getMyPlayer = () => { const id = getMyPlayerId(); return id ? getPlayer(id
 
 const mb = (b) => `${(b / 1048576).toFixed(1)} MB`;
 const MOVES = [
-  ['Dribble', null], ['Crossover', 'cross'], ['Hesitation', 'hesi'], ['Step-back', 'stepback'], ['Spin', 'spin'],
+  ['Dribble', null], ['Crossover', 'cross'], ['Hesitation', 'hesi'], ['Step-back', 'stepback'], ['Spin', 'spin'], ['Spin dribble (T)', 'dspin'],
   ['Behind the back', 'btb'], ['Between the legs', 'btl'], ['Euro step', 'euro'], ['Jump shot', 'shot'], ['Pass', 'pass'], ['Layup / dunk', 'finish'],
 ];
 

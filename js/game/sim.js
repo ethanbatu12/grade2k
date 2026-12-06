@@ -34,6 +34,7 @@ export const POST_MOVES = {
   euro:     { name: 'Euro Step',   dur: 0.52, burst: 1.05, switchHand: false, ankle: 0,    cd: 0.6, protect: 0.7 },
 };
 const MOVES = { ...DRIBBLE_MOVES, ...POST_MOVES };
+const smoothK = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 // while posting up, the dribble-move keys become post moves
 const POST_KEYS = { cross: 'dropstep', spin: 'postspin', hesi: 'shimmy', btb: 'dropstep', btl: 'postspin' };
 
@@ -581,6 +582,13 @@ export class GameSim {
           if (!act.bit && k >= 0.5) { act.bit = true; this._postFake(a); }
           break;
         }
+        case 'dspin': { // spin dribble: same curl around the defender, a touch quicker, ball bouncing all the way
+          const ang = act.spinDir * (Math.PI / 2) * (k * k * (3 - 2 * k));
+          const c = Math.cos(ang), s = Math.sin(ang);
+          bx = act.bx * c - act.bz * s; bz = act.bx * s + act.bz * c;
+          sp = act.speed * (0.7 + 0.45 * Math.sin(k * Math.PI));
+          break;
+        }
         case 'spin': { // reverse pivot: the path curls 90° around the defender while the body turns 360°
           const ang = act.spinDir * (Math.PI / 2) * (k * k * (3 - 2 * k));
           const c = Math.cos(ang), s = Math.sin(ang);
@@ -599,7 +607,7 @@ export class GameSim {
       }
       // post moves stop at the rim instead of running under it
       if (MOVES[act.move].post && len2(hoop.x - a.pos.x, hoop.z - a.pos.z) < 1.1) { a.vel.x *= 0.2; a.vel.z *= 0.2; }
-      if (act.move === 'spin') a.facing = act.startFacing + act.spinDir * Math.PI * 2 * (k * k * (3 - 2 * k));
+      if (act.move === 'spin' || act.move === 'dspin') a.facing = act.startFacing + act.spinDir * Math.PI * 2 * (k * k * (3 - 2 * k));
       if (act.move === 'stepback') a.facing = Math.atan2(hoop.x - a.pos.x, hoop.z - a.pos.z);
       if (!act.switched && k >= 0.5 && MOVES[act.move].switchHand) { a.dribbleHand *= -1; act.switched = true; }
       // combo: the next move is already pressed — cut this one's follow-through and flow straight into it
@@ -885,6 +893,8 @@ export class GameSim {
     if (act.move === 'btl') { fwd = 0.05 + 0.25 * Math.abs(1 - 2 * k); y = BALL.r + (H * 0.38 - BALL.r) * Math.abs(Math.cos(k * Math.PI)); }
     if (act.move === 'btb') { fwd = 0.3 - 0.62 * Math.sin(k * Math.PI); }
     if (act.move === 'spin' || act.move === 'postspin') { side = s0; fwd = 0.18; y = H * 0.42; }
+    // spin dribble: pound it on the way in, carry it round with the body, one more bounce into the other hand
+    if (act.move === 'dspin') { side = s0 + (s1 - s0) * smoothK(0.35, 0.8, k); fwd = 0.16 + 0.06 * Math.sin(k * Math.PI); y = BALL.r + (H * 0.4 - BALL.r) * Math.abs(Math.cos(k * Math.PI * 2)); }
     if (act.move === 'dropstep') { side = s0 * 0.6; fwd = 0.2; y = k < 0.3 ? H * 0.55 : BALL.r + (H * 0.45 - BALL.r) * Math.abs(Math.cos((k - 0.3) / 0.7 * Math.PI)); }
     if (act.move === 'euro') { side = (k < 0.42 ? 1 : -1) * act.euroSide * 0.6; fwd = 0.28; y = H * 0.62; }
     if (act.move === 'shimmy') { side = 0.2 * s0; fwd = 0.25; y = H * (0.62 + 0.18 * Math.sin(k * Math.PI)); }
@@ -946,7 +956,7 @@ export class GameSim {
       if (o.team === a.team || o.stumble > 0) continue;
       const d = len2(o.pos.x - a.pos.x, o.pos.z - a.pos.z); if (d > 2.4) continue;
       const pd = o.data.attributes.perimeterDefense ?? 60;
-      const lateral = type === 'cross' || type === 'btl' ? 1 : type === 'hesi' || type === 'spin' ? 0.9 : type === 'btb' ? 0.8 : 0.6;
+      const lateral = type === 'cross' || type === 'btl' ? 1 : type === 'hesi' || type === 'spin' || type === 'dspin' ? 0.9 : type === 'btb' ? 0.8 : 0.6;
       const p = Math.max(0.08, Math.min(0.85, (0.12 + (at.ballHandle - pd) * 0.008 + h * h * 0.6 + Math.min(chain, 2) * 0.05 - fade * 0.7) * lateral));
       // CPU defenders read the hesi a bit better (it used to freeze them almost every time)
       const cpuHesi = type === 'hesi' && !o.human;
@@ -1075,8 +1085,10 @@ export class GameSim {
       // no goaltending: a shot that hasn't hit the rim or glass yet can't be grabbed above the rim
       // (only once it's come down below the rim — an airball — or bounced off something)
       const inFlight = b.shot && !b.shot.resolved && !b.shot.touched && b.shot.kind !== 'ft' && b.pos.y > HOOP.rimY - 0.25;
+      // …and nobody can take it off the rim or out of the cylinder over the hoop (rolling around, rattling in)
+      const overRim = b.shot && HOOPS.some(hh => Math.hypot(b.pos.x - hh.x, b.pos.z - hh.z) < HOOP.rimR + BALL.r + 0.08 && b.pos.y > HOOP.rimY - 0.1);
       for (const a of this.actors) {
-        if (inFlight) break;
+        if (inFlight || overRim) break;
         if (a.action && !a.action.released && a.action.type !== 'pass') continue;
         if (b.pass && a.id === b.pass.by && this.time - b.pass.t0 < 0.45) continue; // can't catch your own pass
         const rb = b.shot && b.shot.team === a.team ? a.data.attributes.offRebound : a.data.attributes.defRebound;

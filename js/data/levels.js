@@ -103,6 +103,8 @@ export const DRIBBLE_MOVES = {
   btb:      { name: 'Behind the Back',   key: 'btb',      dur: 0.42, burst: 0.95, switchHand: true,  ankle: 0.04, cd: 0.40, protect: 0.55 },
   hesi:     { name: 'Hesitation',        key: 'hesi',     dur: 0.55, burst: 1.15, switchHand: false, ankle: 0.07, cd: 0.45, protect: 0.9 },
   spin:     { name: 'Spin Move',         key: 'spin',     dur: 0.55, burst: 1.0,  switchHand: false, ankle: 0.05, cd: 0.60, protect: 0.5 },
+  // T: a spin where the ball keeps bouncing — pound it, swing it around, catch it in the other hand
+  dspin:    { name: 'Spin Dribble',      key: 'dspin',    dur: 0.6,  burst: 1.05, switchHand: true,  ankle: 0.05, cd: 0.55, protect: 0.6 },
   stepback: { name: 'Step-Back',         key: 'stepback', dur: 0.42, burst: 1.0,  switchHand: false, ankle: 0.03, cd: 0.60, protect: 0.8 },
 };
 

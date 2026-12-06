@@ -16,6 +16,7 @@ function controlsRows(k) {
     r('Hesitation', k('hesi')),
     r('Step-back', k('stepback')),
     r('Spin move · without the ball: set a screen', k('spin')),
+    r('Spin dribble (keeps dribbling)', k('dspin')),
     r('Euro step (with the ball)', k('euro')),
     r('Behind the back', k('btb')),
     r('Between the legs', k('btl')),

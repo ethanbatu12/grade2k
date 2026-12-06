@@ -91,7 +91,7 @@ export class KeyboardMouseInput {
       defend: this.enabled && this._held('defend'),
       steal: this.enabled && this._hit('steal'),
       post: this.enabled && this._held('steal'), // same key: with the ball, hold it to post up
-      move: this.enabled ? (['cross', 'btl', 'btb', 'spin', 'hesi', 'stepback', 'euro'].find(m => this._hit(m)) || null) : null,
+      move: this.enabled ? (['cross', 'btl', 'btb', 'spin', 'dspin', 'hesi', 'stepback', 'euro'].find(m => this._hit(m)) || null) : null,
       face: this.getFacing ? this.getFacing() : null, // shift lock: face where the camera aims
       human: true, // a person: E at the rim = dunk only, G = layups / floaters only (CPU keeps the old auto-finish)
     };

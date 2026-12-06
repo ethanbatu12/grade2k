@@ -133,17 +133,18 @@ export const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.tes
 export const DEFAULT_KEYBINDS = {
   forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD',
   sprint: 'ShiftLeft', jump: 'Space', shoot: 'KeyE', finish: 'KeyG',
-  defend: 'KeyQ', steal: 'KeyR', freeThrow: 'KeyT', camera: 'KeyN', help: 'KeyH',
+  defend: 'KeyH', steal: 'KeyR', freeThrow: 'KeyY', camera: 'KeyN', help: 'KeyJ',
   shiftLock: IS_MAC ? 'MetaLeft' : 'ControlLeft', // ⌘ on Mac, Ctrl on Windows
   cross: 'KeyZ', hesi: 'KeyX', stepback: 'KeyC', spin: 'KeyV', btb: 'KeyF', btl: 'KeyB',
-  euro: 'KeyQ', // same key as defensive stance: with the ball it's a euro step
+  euro: 'KeyQ', // euro step (with the ball)
+  dspin: 'KeyT', // spin dribble (keeps the dribble going)
 };
 // v3 control layout: these keys are set for everyone once (the rest keep any custom binding)
 const V3_ACTIONS = ['shoot', 'sprint', 'shiftLock', 'cross', 'hesi', 'stepback', 'spin', 'btb', 'btl', 'finish', 'camera'];
 export const KEYBIND_LABELS = {
   forward: 'Move forward', back: 'Move back', left: 'Move left', right: 'Move right',
   jump: 'Jump / contest / rebound (ball loose)', shoot: 'Shoot (hold & release) — hold it at the rim to dunk', finish: 'Layup / floater (near rim)',
-  defend: 'Defensive stance — hands out, slows the ball handler (hold, on defense)', steal: 'Steal (defense) / Post up (hold, with the ball)',
+  defend: 'Defensive stance — hands out, slows the ball handler (hold, on defense)', steal: 'Steal (defense) / Post up (hold, with the ball)', dspin: 'Spin dribble (keeps dribbling the whole way)',
   cross: 'Crossover', euro: 'Euro step (with the ball)', btl: 'Between the legs', btb: 'Behind the back', spin: 'Spin move · set a screen (without the ball)', hesi: 'Hesitation', stepback: 'Step-back', freeThrow: 'Pass (team games) / free-throw line (Shootaround)', camera: 'Switch camera', help: 'Show / hide controls', shiftLock: 'Shift lock on/off (camera locks behind you, mouse aims)',
 };
 export const DEFAULT_SETTINGS = {
@@ -173,6 +174,19 @@ export function getSettings() {
     for (const [a, code] of Object.entries(s.keybinds)) if (!V3_ACTIONS.includes(a) && taken.has(code)) s.keybinds[a] = DEFAULT_KEYBINDS[a];
   }
   s.bindsV3 = true;
+  // v4: defensive stance moved from Q to H (show / hide controls moved from H to J)
+  if (!s.bindsV4 && s.keybinds) {
+    if (!s.keybinds.defend || s.keybinds.defend === 'KeyQ') s.keybinds.defend = 'KeyH';
+    if (!s.keybinds.help || s.keybinds.help === 'KeyH') s.keybinds.help = 'KeyJ';
+  }
+  s.bindsV4 = true;
+  // v5: the spin dribble takes T; quick pass / free-throw spot moves from T to Y
+  if (!s.bindsV5 && s.keybinds) {
+    if (!s.keybinds.freeThrow || s.keybinds.freeThrow === 'KeyT') s.keybinds.freeThrow = 'KeyY';
+    if (!s.keybinds.dspin) s.keybinds.dspin = Object.values(s.keybinds).includes('KeyT') ? null : 'KeyT';
+    if (!s.keybinds.dspin) delete s.keybinds.dspin;
+  }
+  s.bindsV5 = true;
   return { ...DEFAULT_SETTINGS, ...s, keybinds: { ...DEFAULT_KEYBINDS, ...(s.keybinds || {}) } };
 }
 export function saveSettings(s) { write(KEYS.settings, s); }
